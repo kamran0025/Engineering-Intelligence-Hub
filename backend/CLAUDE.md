@@ -117,6 +117,7 @@ docs/            IMPLEMENTATION_PLAN.md
 - Create the HNSW index in a hand-edited migration:
   `CREATE INDEX IF NOT EXISTS document_chunk_embedding_idx ON "DocumentChunk" USING hnsw (embedding vector_cosine_ops);`
 - Use `<=>` (cosine distance) for search.
+- Whenever `prisma/schema.prisma` changes (adding or updating models, fields, enums or indexes), run a migration right away with a meaningful snake_case name that describes the change, e.g. `npx prisma migrate dev --name add_project_members_table`. Never leave a schema change without its migration (see the `prisma-change` skill).
 
 ### Embeddings (Gemini)
 - Use `embedMany` from `ai` for batches, `embed` for the query.
