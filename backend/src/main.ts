@@ -1,22 +1,32 @@
-import { Logger, VersioningType } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
+import { configureApp } from './app.setup.js';
+import { ACCESS_COOKIE } from './auth/auth-cookie.service.js';
+import { AppConfigService } from './config/app-config.service.js';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
-  const config = app.get(ConfigService);
-  const port = Number(config.get<string>('PORT') || 3000);
-  const frontendUrl = config.get<string>('FRONTEND_URL') || 'http://localhost:5173';
+  configureApp(app);
 
-  // Every route is served under /api/v1 (e.g. GET /api/v1/health).
-  app.setGlobalPrefix('api');
-  app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
-  // Let the frontend (another origin in dev) call the API, with cookies from Step 2.
-  app.enableCors({ origin: frontendUrl, credentials: true });
+  // Swagger is the API contract between the apps: http://localhost:3000/docs (JSON at /docs-json).
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('Engineering Intelligence Hub API')
+    .setVersion('1')
+    .setDescription(
+      'All routes live under /api/v1. Sessions are httpOnly cookies set by the GitHub login: ' +
+        'log in through the browser first. State-changing requests need the X-Requested-With: XMLHttpRequest header.',
+    )
+    .addCookieAuth(ACCESS_COOKIE)
+    .build();
+  SwaggerModule.setup('docs', app, () => SwaggerModule.createDocument(app, swaggerConfig));
 
+  const port = app.get(AppConfigService).get('PORT');
   await app.listen(port);
-  new Logger('Bootstrap').log(`API listening on http://localhost:${port}/api/v1`);
+  new Logger('Bootstrap').log(
+    `API listening on http://localhost:${port}/api/v1 (docs: http://localhost:${port}/docs)`,
+  );
 }
 
 void bootstrap();

@@ -1,0 +1,40 @@
+// Models are added in the step that needs them (docs/IMPLEMENTATION_PLAN.md → "Data model").
+// Step 2: User + RefreshToken. The database URL lives in prisma.config.ts.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id             String         @id @default(uuid())
+  githubId       Int            @unique
+  username       String         @unique
+  name           String?
+  email          String?
+  avatarUrl      String?
+  githubTokenEnc String? // AES-256-GCM, never returned by the API
+  githubScopes   String? // scopes granted at last login, comma-separated
+  lastLoginAt    DateTime?
+  refreshTokens  RefreshToken[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique // SHA-256 of the cookie value
+  expiresAt DateTime
+  revokedAt DateTime?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}

@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS document_chunk_embedding_idx
 
 ---
 
-## Iteration 0 — Skeleton (Step 1)
+## Iteration 0 — Skeleton (Step 1) ✅
 
 Keep it minimal: a NestJS app that starts and answers one request. No database, Redis, auth, Swagger or worker yet.
 
@@ -252,7 +252,7 @@ Keep it minimal: a NestJS app that starts and answers one request. No database, 
 - [ ] Refresh rotates the cookies; the old refresh token is rejected (and its reuse revokes all sessions).
 - [ ] A POST without `X-Requested-With`, or with a foreign `Origin`, gets 403.
 - [ ] Logout clears both cookies and revokes the refresh token.
-- [ ] Tampered `state` → 400.
+- [ ] Tampered or missing `state` → no session; redirect to `${FRONTEND_URL}/login?error=state_mismatch` (ADR 0005). Unknown callback parameters from GitHub (e.g. `iss`) are ignored.
 - [ ] GitHub token is encrypted in DB and never appears in any response or log.
 - [ ] Unit tests for crypto util and token service.
 

@@ -7,6 +7,10 @@ export default {
   testEnvironment: 'jsdom',
   roots: ['<rootDir>/src'],
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
-  moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' },
+  moduleNameMapper: {
+    // import.meta.env doesn't exist under Jest's CommonJS transform: read the same value from process.env.
+    '^@/lib/env$': '<rootDir>/jest.env.ts',
+    '^@/(.*)$': '<rootDir>/src/$1',
+  },
   transform: { '^.+\\.tsx?$': ['ts-jest', { tsconfig: 'tsconfig.jest.json' }] },
 };

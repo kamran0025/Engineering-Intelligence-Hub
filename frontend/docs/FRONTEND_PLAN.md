@@ -26,7 +26,7 @@ The endpoints listed per page are the contract between the apps.
 
 ---
 
-## F0 — Scaffold (Step 1, with backend Iteration 0)
+## F0 — Scaffold (Step 1, with backend Iteration 0) ✅
 
 - Bare `npm create vite` app: React + TypeScript (strict), ESLint + Prettier. No router, Redux or CSS framework yet.
 - `src/lib/http.ts`: the single axios instance (`baseURL: VITE_API_URL`, `withCredentials: true`). `.env.example` with

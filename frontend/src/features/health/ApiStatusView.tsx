@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button';
 import type { ApiStatus } from './api-status';
 
 interface ApiStatusViewProps {
@@ -9,7 +10,7 @@ interface ApiStatusViewProps {
 export function ApiStatusView({ status, onRetry }: ApiStatusViewProps) {
   if (status.state === 'checking') {
     return (
-      <p role="status" className="api-status api-status--checking">
+      <p role="status" className="text-center text-sm text-muted-foreground">
         Checking the API…
       </p>
     );
@@ -17,21 +18,27 @@ export function ApiStatusView({ status, onRetry }: ApiStatusViewProps) {
 
   if (status.state === 'reachable') {
     return (
-      <p role="status" className="api-status api-status--ok">
-        <span aria-hidden="true">●</span> API reachable
+      <p role="status" className="text-center text-sm text-muted-foreground">
+        <span aria-hidden="true" className="text-green-600">
+          ●
+        </span>{' '}
+        API reachable
       </p>
     );
   }
 
   return (
-    <div role="alert" className="api-status api-status--error">
+    <div role="alert" className="flex flex-col items-center gap-1 text-center text-sm">
       <p>
-        <span aria-hidden="true">●</span> API unreachable
+        <span aria-hidden="true" className="text-destructive">
+          ●
+        </span>{' '}
+        API unreachable
       </p>
-      <p className="api-status__detail">{status.message}</p>
-      <button type="button" onClick={onRetry}>
+      <p className="text-muted-foreground">{status.message}</p>
+      <Button variant="outline" size="sm" onClick={onRetry}>
         Retry
-      </button>
+      </Button>
     </div>
   );
 }
