@@ -1,6 +1,6 @@
 ---
 name: iteration-done
-description: Use before STOP 2 of a build step (see the feature-slice skill), when finishing a build step or iteration, or when invoked as /iteration-done. Verifies the definition of done, prepares the commit, and stops for the user's real-data testing.
+description: Use before the STOP of a build step (see the feature-slice skill), when finishing a build step or iteration, or when invoked as /iteration-done. Verifies the definition of done, prepares the commit, and stops for the user's check.
 ---
 
 # Iteration done
@@ -11,7 +11,8 @@ State which build-order step (root `CLAUDE.md`) and which backend/frontend itera
 ## 2. Automated checks (run them, don't assume)
 Backend (`backend/`):
 ```bash
-npm run lint && npm run build && npm run test && npm run test:e2e
+npm run lint && npm run build && npm run test
+npm run test:e2e   # from Step 2
 ```
 Frontend (`frontend/`):
 ```bash
@@ -28,7 +29,7 @@ Copy the iteration's "Done when" items from the plan files. For each one, say **
 Run the `architecture-review` skill on the full step's changes and fix the blockers.
 
 ## 5. Docs
-- Swagger complete for new endpoints; Postman collection updated.
+- From Step 2: Swagger complete for new endpoints; Postman collection updated.
 - README updated if setup, scripts or env vars changed (and `.env.example` matches the config schema).
 - ADRs written for any decisions made during the step.
 - Tick the completed iteration in the plan file (add `✅` next to its heading).
@@ -47,8 +48,8 @@ Refs: Step 3 (backend Iteration 2, frontend F2)
 Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`. Scope = module or feature.
 
 ## 7. Stop for verification
-Send the STOP 2 report in the format from the `feature-slice` skill: what was built, the checks table, setup steps,
-the numbered real-data test steps (as account A and account B) with expected results, and known limitations. End with:
+Send the STOP report in the format from the `feature-slice` skill: what was built, the checks table, setup steps,
+the numbered check steps (from Step 2 as account A and account B) with expected results, and known limitations. End with:
 "Reply "approved" to continue to Step N+1, or tell me what to change."
 
 Then **end your turn**. Don't start, prepare or scaffold the next step until the user explicitly approves.

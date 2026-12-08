@@ -4,75 +4,99 @@ Two apps, each run manually on the developer's machine (no Docker):
 
 | Folder | App | Rules | Plan |
 |---|---|---|---|
-| `backend/` | NestJS API + BullMQ worker, API base http://localhost:3000/api/v1 | `backend/CLAUDE.md` | `backend/docs/IMPLEMENTATION_PLAN.md` |
-| `frontend/` | React + Vite + Redux Toolkit web app, http://localhost:5173 | `frontend/CLAUDE.md` | `frontend/docs/FRONTEND_PLAN.md` |
+| `backend/` | NestJS API (+ BullMQ worker from Step 5), API base http://localhost:3000/api/v1 | `backend/CLAUDE.md` | `backend/docs/IMPLEMENTATION_PLAN.md` |
+| `frontend/` | React + Vite + TypeScript web app, http://localhost:5173 | `frontend/CLAUDE.md` | `frontend/docs/FRONTEND_PLAN.md` |
 
-Phase 1 (MVP) features: GitHub login, GitHub repository integration, AI project assistant (RAG), project-level access control.
+Phase 1 (MVP) features: **GitHub login (the only login method)**, GitHub repository integration, AI project assistant (RAG),
+project-level access control.
 
-## Build order
-The app is built in 7 steps. **Every step is one feature slice, built frontend-first** with the `feature-slice` skill:
+**Project path:** keep the repo in a folder path **without a colon (`:`)**. npm and npx add `node_modules/.bin` to `PATH`,
+and a colon splits that entry, so `npm run dev`, `npx prisma` and every other tool command fail with "not found".
+Use the standard npm scripts; never work around this with `node node_modules/...` calls or by loosening Vite's `server.fs` settings.
 
-> **A. Contract** → **B. Frontend** → ⛔ **STOP 1: UI review** → **C. Backend API** → **D. Integrate** → ⛔ **STOP 2: real-data testing**
+## Build order: small steps, one at a time
+The app is built in 7 steps. **Each step is built in both apps, then we stop** (the `feature-slice` skill):
 
-- **Frontend first:** build the step's pages, typed against the agreed API contract. Until the API exists, pages show
-  their real loading/error states. **There is no mock data anywhere** (see "Testing policy").
-- **STOP 1:** the user reviews the pages and the contract. Don't build the API until they approve.
-- **Then the API:** build the backend endpoints to match the contract exactly (the `api-design` skill), and connect the pages to them.
-- **STOP 2:** the user tests with real data: their two GitHub accounts, real repositories and real Gemini answers.
-  **Do not start the next step until they explicitly approve** (e.g., "approved, continue to Step 3").
+> **Build the step** (backend + frontend, only what this step needs) → ⛔ **STOP: the user checks it** → next step
+
+- **Minimal, add as needed.** A step adds only the code, libraries and conventions it needs. Don't scaffold things for
+  later steps. The table "Conventions by step" below says when each architecture rule starts to apply.
+- **STOP:** after each step, report what was built and how to check it, then end the turn.
+  **Do not start the next step until the user explicitly approves** (e.g., "approved, continue to Step 2").
   If they report a problem, fix it and stop again.
+- Do one step per request. Never combine steps, and never start a step that isn't the next one in this table.
 - No live updates in Phase 1: the user refreshes the page to see new data. Socket.IO arrives in Phase 2.
 
-Do one step per request. Never combine steps, and never start a step that isn't the next one in this table.
-
-| Step | Feature slice | Frontend (plan) | Backend (plan) | What the user tests at STOP 2 |
+| Step | Feature slice | Backend (plan) | Frontend (plan) | What the user checks at the STOP |
 |---|---|---|---|---|
-| 1 | Skeleton | F0: scaffold + API health indicator | Iteration 0: skeleton | Both apps start; the app shows the API as healthy |
-| 2 | Login & Settings | F1: Login, auth callback, Settings | Iteration 1: GitHub OAuth (cookies) | Log in with both GitHub accounts, see each profile, log out |
-| 3 | Projects | F2: Projects Dashboard | Iteration 2: projects & RBAC | A creates projects and adds B; B only sees projects they're in |
-| 4 | Project Details | F3 part 1: stats, commits, PRs, people, activity, members | Iteration 3: connect repo + insights | Connect a real repo and explore it; B can view, not manage |
-| 5 | Sync & insights | F3 part 2: sync status, summary, tech stack, libraries, structure | Iteration 4: ingestion + summary | Sync a real repo, refresh to see status and results |
-| 6 | AI Chat | F4: AI Chat | Iteration 5: AI assistant | Ask real questions, get answers with sources; B can't see A's chats |
-| 7 | Hardening | F5: polish | Iteration 6: hardening | Full demo run-through with both accounts |
+| 1 | Skeleton | Iteration 0: Nest app listening on :3000, `GET /health` | F0: Vite + React + TS, Jest + RTL, home page shows if the API is reachable | Both apps start; the page says the API is reachable |
+| 2 | GitHub login | Iteration 1: Prisma + `User`/`RefreshToken` schema, GitHub OAuth, cookie sessions, `/me`, logout | F1: Login, auth callback, Settings | Log in with both GitHub accounts, see each profile, log out |
+| 3 | Projects | Iteration 2: projects & RBAC | F2: Projects Dashboard | A creates projects and adds B; B only sees projects they're in |
+| 4 | Project Details | Iteration 3: connect repo + insights | F3 part 1: stats, commits, PRs, people, activity, members | Connect a real repo and explore it; B can view, not manage |
+| 5 | Sync & insights | Iteration 4: Redis + worker, ingestion + summary | F3 part 2: sync status, summary, tech stack, libraries, structure | Sync a real repo, refresh to see status and results |
+| 6 | AI Chat | Iteration 5: AI assistant | F4: AI Chat | Ask real questions, get answers with sources; B can't see A's chats |
+| 7 | Hardening | Iteration 6: hardening | F5: polish | Full demo run-through with both accounts |
+
+## Conventions by step
+The rules in `backend/CLAUDE.md`, `frontend/CLAUDE.md` and the skills describe the target architecture. Each one applies
+**from the step it is introduced in**; before that, don't build it.
+
+| Convention | From step |
+|---|---|
+| Backend: `/api/v1` prefix (global prefix + URI versioning), CORS for `FRONTEND_URL` | 1 |
+| Frontend: one axios instance in `src/lib/http.ts`; Jest + React Testing Library | 1 |
+| Backend: env validation with zod (fail fast), typed config service | 2 |
+| Backend: Prisma + PostgreSQL, migrations (`prisma-change` skill) | 2 |
+| Backend: cookie sessions (`AuthCookieService`), global `CsrfGuard`, AES-256-GCM token encryption, `helmet`, `cookie-parser` | 2 |
+| Backend: standard error shape + global exception filter + `x-request-id`, `ValidationPipe` + DTOs, Swagger at `/docs` | 2 |
+| Backend: e2e tests on the test database (`DATABASE_URL_TEST`) | 2 |
+| Frontend: React Router, Redux Toolkit + RTK Query (axios base query), `ApiError`, Tailwind + shadcn/ui, `src/types/api.ts` contract | 2 |
+| Backend: `ProjectRoleGuard` + access-control e2e matrix, pagination envelopes | 3 |
+| Backend: GitHub API client wrapper (`github-integration` skill), `@nestjs/throttler` | 4 |
+| Backend: Redis, BullMQ worker (`npm run start:worker`), pgvector extension + `DocumentChunk` | 5 |
+| Backend: Gemini (AI SDK), vector search, chat streaming (`rag-change` skill) | 6 |
+| ADRs (`adr` skill) | whenever a real decision is made |
 
 ## Testing policy (no mock data)
-- **No mocks anywhere:** no MSW, mock servers, fixture files, fake API responses, mocked Prisma/GitHub/Gemini clients,
-  or demo-data seed scripts, in the app or in tests.
+- **No mocks anywhere:** no MSW, mock servers, fixture files, fake API responses, `jest.mock`/`vi.mock` of HTTP, Prisma,
+  GitHub or Gemini clients, or demo-data seed scripts, in the app or in tests.
 - **Allowed automated tests:**
-  - Unit tests of **pure logic** with small inline inputs: chunker, hashing, crypto, mappers, error mapping,
-    Redux reducers/selectors, `ApiError` parsing, utilities.
-  - **Backend e2e tests** against a separate **test database** (`DATABASE_URL_TEST`): the tests create their own users,
-    projects and memberships through the real services, then check auth, validation and the access-control matrix.
+  - **Frontend (Jest + React Testing Library):** pure logic (utilities, `ApiError` parsing, reducers/selectors) and
+    components rendered with props or a real store. A component that needs API data is checked by the user at the STOP.
+  - **Backend unit tests (Vitest)** of pure logic with small inline inputs: chunker, hashing, crypto, mappers, error mapping.
+  - **Backend e2e tests** (from Step 2) against a separate **test database** (`DATABASE_URL_TEST`): the tests create their own
+    users, projects and memberships through the real services, then check auth, validation and the access-control matrix.
     Test sessions are issued by the real `AuthCookieService`.
-  - **Live tests** (`npm run test:live` in `backend/`, run only when `GITHUB_TEST_TOKEN` and the Gemini key are set):
-    real GitHub and Gemini calls for the GitHub integration, ingestion and the cross-project retrieval leakage check.
-- Everything else is verified by the user at STOP 2 with real data.
+  - **Live tests** (`npm run test:live` in `backend/`, from Step 4, run only when `GITHUB_TEST_TOKEN` and the Gemini key are set):
+    real GitHub and Gemini calls.
+- Everything else is checked by the user at the STOP with real data.
 
-## Project skills (`.claude/skills/`)
-Use the matching skill whenever a task fits its description. These keep the architecture consistent:
+## Project skills
+Skills live next to the code they apply to. Use the matching skill whenever a task fits its description, applying only
+the rules already introduced (table above):
 
-| Skill | Use when |
-|---|---|
-| `feature-slice` | **Every build step**: frontend first, STOP 1 (UI review), API + integration, STOP 2 (real-data testing) |
-| `api-design` | Designing or changing **any** backend endpoint (mandatory) |
-| `backend-feature` | Adding a NestJS module, endpoint or service |
-| `access-control-check` | Touching any project-scoped route, service method or query |
-| `prisma-change` | Changing `schema.prisma` or writing a migration |
-| `api-contract-sync` | A request/response shape changes on the backend |
-| `frontend-feature` | Adding a page, feature, Redux slice, RTK Query endpoint or API call in the frontend |
-| `github-integration` | Any code that calls the GitHub API |
-| `rag-change` | Changing ingestion, chunking, embeddings, retrieval or prompts |
-| `adr` | Making or changing an architecture decision |
-| `architecture-review` | Before committing (also run it as `/architecture-review`) |
-| `iteration-done` | Before STOP 2: checks, real-data test checklist, then stop (also run it as `/iteration-done`) |
+| Skill | Location | Use when |
+|---|---|---|
+| `feature-slice` | `.claude/skills/` (root) | **Every build step**: build backend + frontend for the step, then STOP for the user's check |
+| `iteration-done` | `.claude/skills/` (root) | Before the STOP: checks, test checklist, then stop (also run it as `/iteration-done`) |
+| `architecture-review` | `.claude/skills/` (root) | Before committing (also run it as `/architecture-review`) |
+| `api-contract-sync` | `.claude/skills/` (root) | A request/response shape changes on the backend (updates both apps) |
+| `adr` | `.claude/skills/` (root) | Making or changing an architecture decision |
+| `api-design` | `backend/.claude/skills/` | Designing or changing **any** backend endpoint |
+| `backend-feature` | `backend/.claude/skills/` | Adding a NestJS module, endpoint or service |
+| `access-control-check` | `backend/.claude/skills/` | Touching any project-scoped route, service method or query (from Step 3) |
+| `prisma-change` | `backend/.claude/skills/` | Changing `schema.prisma` or writing a migration |
+| `github-integration` | `backend/.claude/skills/` | Any code that calls the GitHub API |
+| `rag-change` | `backend/.claude/skills/` | Changing ingestion, chunking, embeddings, retrieval or prompts |
+| `frontend-feature` | `frontend/.claude/skills/` | Adding a page, feature, Redux slice, RTK Query endpoint or API call in the frontend |
 
 ## Contract between the apps
 - All backend routes live under `/api/v1` (global prefix + URI versioning). Paths in the plans are relative to it.
-- The backend's Swagger (`http://localhost:3000/docs`) is the API contract. When a backend response shape changes,
+- From Step 2, the backend's Swagger (`http://localhost:3000/docs`) is the API contract. When a backend response shape changes,
   update `frontend/src/types/api.ts` in the same step (`api-contract-sync` skill).
-- Frontend state: Redux Toolkit. Server data is fetched with RTK Query through a custom axios base query, so every
-  HTTP call goes through the single axios instance in `frontend/src/lib/http.ts`. The only exception is chat streaming.
-- Auth: **cookie-based sessions**. The access and refresh tokens are httpOnly cookies set by the backend. Frontend code never
-  sees or stores a token. axios sends cookies (`withCredentials: true`) and `X-Requested-With: XMLHttpRequest` (CSRF check).
-- Errors: `{ statusCode, error, message, details?, requestId }`. Non-members get 404 on project routes.
-- Chat streaming uses the Vercel AI SDK UI message stream protocol (backend `streamText` ↔ frontend `useChat`).
+- Every HTTP call from the frontend goes through the single axios instance in `frontend/src/lib/http.ts`
+  (from Step 2 through RTK Query's axios base query). The only exception is chat streaming (Step 6).
+- Auth (Step 2): **GitHub OAuth only, cookie-based sessions**. The access and refresh tokens are httpOnly cookies set by the
+  backend. Frontend code never sees or stores a token. axios sends cookies (`withCredentials: true`) and
+  `X-Requested-With: XMLHttpRequest` (CSRF check).
+- Errors (Step 2): `{ statusCode, error, message, details?, requestId }`. Non-members get 404 on project routes (Step 3).

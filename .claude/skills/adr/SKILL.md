@@ -38,7 +38,7 @@ What we chose, stated plainly.
 - Follow-ups (with phase):
 ```
 
-## Seed ADRs to create in Step 1 (from the planning discussion)
+## Planned ADRs (write each one in the step where the decision first matters)
 1. `0001-modular-monolith-nestjs.md`: one NestJS app + a separate worker entry point, no microservices for the POC.
 2. `0002-postgres-pgvector-for-vectors.md`: one database for relational data and embeddings; Prisma + raw SQL for vectors.
 3. `0003-github-oauth-app-for-mvp.md`: OAuth App with the `repo` scope (broad access) now; GitHub App in Phase 2.
@@ -50,8 +50,9 @@ What we chose, stated plainly.
 8. `0008-light-code-indexing-in-mvp.md`: capped source-file indexing now; AST indexing in Phase 2.
 9. `0009-redux-toolkit-and-rtk-query.md`: Redux Toolkit for client state, RTK Query (with an axios base query) for all server
    data; one `createApi`; no TanStack Query/Context for shared state.
-10. `0010-frontend-first-feature-slices.md`: each step is contract → frontend → STOP 1 (UI review) → backend API + integration →
-   STOP 2 (real-data testing with two GitHub accounts). No mock data anywhere; testing policy as in the root `CLAUDE.md`.
+10. `0010-small-steps-minimal-build.md`: each step builds only what it needs in both apps, then stops for the user's check
+   (real data, two GitHub accounts). No mock data anywhere; testing policy as in the root `CLAUDE.md`.
 11. `0011-no-live-updates-in-phase-1.md`: data refreshes on reload, refetch or tag invalidation; Socket.IO in Phase 2.
+12. `0012-nestjs-12-esm-vitest-backend.md`: NestJS 12 is ESM-only, so backend tests use Vitest (its default); the frontend uses Jest + RTL.
 
 After writing an ADR, add a one-line entry to `docs/adr/README.md` (index: number, title, status).

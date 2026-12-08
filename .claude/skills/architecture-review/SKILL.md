@@ -5,6 +5,9 @@ description: Use before committing, when asked to review changes, or when invoke
 
 # Architecture review
 
+> Review against the rules introduced **up to the current step** (root `CLAUDE.md` → "Conventions by step").
+> Something a later step introduces is not a violation when it's missing.
+
 Review the **current changes**, not the whole codebase.
 
 ## 1. Collect the diff
