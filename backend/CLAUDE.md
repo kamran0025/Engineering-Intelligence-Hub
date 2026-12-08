@@ -12,8 +12,12 @@ Out of scope for Phase 1 (do NOT build yet): Jira, onboarding/handover doc gener
 Socket.IO real-time, file uploads (Cloudinary/S3), full AST code indexing, Docker.
 
 The full iteration plan with acceptance criteria is in `docs/IMPLEMENTATION_PLAN.md`. Work follows the build order in
-`../CLAUDE.md`: each step is frontend-first (the `feature-slice` skill), so a backend iteration implements the API contract the
-frontend was already built against. After each step, stop for the user's verification. Never start the next step without approval.
+`../CLAUDE.md`: each step is built in both apps (the `feature-slice` skill), then we stop for the user's check.
+Never start the next step without approval.
+
+**Minimal, add as needed.** The sections below describe the target architecture. Each rule applies only from the step
+that introduces it (root `CLAUDE.md` → "Conventions by step"). Don't build Redis, the worker, pgvector, Gemini or
+GitHub API code before their step.
 
 This is the `backend/` folder of a two-app repo. The React frontend lives in `../frontend` (plan: `../frontend/docs/FRONTEND_PLAN.md`).
 The backend API is the frontend's only data source. Never let the frontend call GitHub or Gemini directly.
@@ -22,31 +26,34 @@ The backend API is the frontend's only data source. Never let the frontend call 
 | Area | Choice |
 |---|---|
 | Runtime / language | Node.js (LTS) + TypeScript (strict mode) |
-| Framework | NestJS |
-| Database | PostgreSQL + `pgvector` extension |
-| ORM | Prisma |
+| Framework | NestJS 12 (ESM-only: `"type": "module"`, relative imports end in `.js`, `import.meta.dirname` instead of `__dirname`) |
+| Database | PostgreSQL (Step 2) + `pgvector` extension (Step 5) |
+| ORM | Prisma 7 (`prisma-client` generator → `src/generated/prisma`, `prisma.config.ts`, `@prisma/adapter-pg`) |
 | Auth | GitHub OAuth 2.0 (OAuth App) → own session as **httpOnly cookies** (JWT access cookie + rotating refresh cookie) |
 | Authorization | Custom RBAC: `ProjectRoleGuard` + `@ProjectRole()` decorator |
 | AI SDK | Vercel AI SDK (`ai`, `@ai-sdk/google`) |
 | Chat model | Gemini (model ID from env `CHAT_MODEL`) |
 | Embeddings | `gemini-embedding-001`, **768 dimensions** (env `EMBEDDING_MODEL`, `EMBEDDING_DIMS`) |
 | Vector search | pgvector, HNSW index, cosine distance |
-| Background jobs | BullMQ + Redis |
+| Background jobs | BullMQ + Redis (Step 5) |
 | GitHub API | Octokit (`@octokit/rest`) — GitHub REST API |
-| API docs / testing | Swagger (`@nestjs/swagger`) at `/docs`, Jest (pure-logic unit tests, e2e on a test DB, opt-in live tests), Postman collection |
+| API docs / testing | Swagger (`@nestjs/swagger`) at `/docs`, **Vitest** (the NestJS 12 default: pure-logic unit tests, e2e on a test DB, opt-in live tests), Postman collection |
 | Security | `helmet`, `@nestjs/throttler`, `cookie-parser`, AES-256-GCM for stored tokens |
 | Config | `@nestjs/config` with zod validation — app must fail fast on missing env vars |
 
 ## Local environment (no Docker)
 The developer runs everything manually on their machine:
-- PostgreSQL running locally with `CREATE EXTENSION IF NOT EXISTS vector;` (include this in the first Prisma migration).
-- Redis running locally.
-- Two processes from the same codebase:
+- PostgreSQL running locally (from Step 2). This machine: Postgres 14 on port **5433** (5432 is Postgres 12), with pgvector installed.
+  `CREATE EXTENSION IF NOT EXISTS vector;` goes into the Step 5 migration; on Postgres 14 it must be created by a superuser first.
+- Redis running locally (from Step 5).
+- Processes from the same codebase:
   - API: `npm run start:dev` (entry `src/main.ts`)
-  - Worker: `npm run start:worker` (entry `src/worker.ts`, runs only BullMQ processors)
+  - Worker (from Step 5): `npm run start:worker` (entry `src/worker.ts`, runs only BullMQ processors)
 - Never add Dockerfiles or docker-compose.
 
 ### Environment variables (`.env`, provide `.env.example`)
+Add each variable (to the zod schema and `.env.example`) in the step that first uses it: Step 1 needs only `PORT` and
+`FRONTEND_URL`; Step 2 adds the database, GitHub OAuth, JWT, cookie and encryption variables; Redis comes in Step 5, Gemini in Step 6.
 ```
 PORT=3000
 NODE_ENV=development
@@ -73,8 +80,10 @@ EMBEDDING_DIMS=768
 ```
 
 ## Module layout
+The target layout. Folders appear in the step that needs them (Step 1 has only `main.ts`, `app.module.ts` and `health/`).
 ```
 src/
+  health/        GET /health (Step 1)
   config/        env schema (zod) + typed config service
   prisma/        PrismaService (global module)
   common/        guards, decorators, filters, interceptors, crypto util
@@ -96,7 +105,7 @@ docs/            IMPLEMENTATION_PLAN.md
 ### API design (every endpoint)
 - All routes are served under **`/api/v1`**: `app.setGlobalPrefix('api')` + `app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' })`.
   Swagger stays at `/docs`. Endpoint paths in the plan are relative to `/api/v1`.
-- **Before creating or changing any endpoint, follow the `api-design` skill** (`../.claude/skills/api-design/SKILL.md`)
+- **Before creating or changing any endpoint, follow the `api-design` skill** (`.claude/skills/api-design/SKILL.md` in this folder)
   and complete its checklist: naming, methods, status codes, request/response DTOs, pagination, error shape,
   validation, guards, Swagger and tests. New modules follow the `backend-feature` skill.
 - Never return Prisma models directly. Every response goes through an explicit response DTO and mapper.
@@ -164,4 +173,4 @@ docs/            IMPLEMENTATION_PLAN.md
 - Consistent error shape via a global exception filter.
 - Swagger decorators on every controller/DTO.
 - Use `Logger` from `@nestjs/common`; never log secrets or full tokens.
-- After each iteration: run `npm run lint`, `npm run test`, `npm run test:e2e`, and update the Postman collection in `docs/postman/`.
+- After each step: run `npm run lint`, `npm run build`, `npm run test` and (from Step 2) `npm run test:e2e`, and update the Postman collection in `docs/postman/` (from Step 2).

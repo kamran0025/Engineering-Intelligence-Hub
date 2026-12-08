@@ -1,11 +1,12 @@
 # Implementation Plan — Phase 1 (MVP)
 
 Work through these iterations in order. Each one ends with its "Done when" checklist passing.
-Each iteration is part of one build step in the root `CLAUDE.md`, and it is built **after** that step's frontend pages
-have passed STOP 1 (UI review). The backend must implement the contract the frontend was built against: if the contract
-needs to change, update `frontend/src/types/api.ts` and the affected frontend code in the same step (`api-contract-sync` skill).
+Each iteration is part of one build step in the root `CLAUDE.md`. Each step is built in both apps (backend + frontend)
+and then stops for the user's check. **Build only what the current iteration lists** (root `CLAUDE.md` →
+"Conventions by step"); later iterations add their own infrastructure. When a response shape changes, update
+`frontend/src/types/api.ts` and the affected frontend code in the same step (`api-contract-sync` skill).
 No mock data anywhere: tests follow the root `CLAUDE.md` → "Testing policy". "Done when" items that need real GitHub/Gemini
-data are verified by the user at STOP 2.
+data are checked by the user at the STOP.
 Project-wide rules (stack, access control, pgvector, security) live in `backend/CLAUDE.md`.
 
 The frontend (`frontend/`, React + Vite, http://localhost:5173) is built alongside the backend.
@@ -30,6 +31,12 @@ Every endpoint must pass the `api-design` skill checklist before its iteration c
 ---
 
 ## Data model (Prisma)
+
+The target schema. **Models are added in the iteration that needs them:** `User` + `RefreshToken` in Iteration 1,
+`Project` + `ProjectMember` (+ `ProjectRole`) in Iteration 2, `Repository` (+ `SyncStatus`) in Iteration 3,
+`DocumentChunk` + the `vector` extension in Iteration 4, `Conversation` + `Message` in Iteration 5. Each addition gets
+its own migration (`prisma-change` skill). With Prisma 7, the generator is `prisma-client` (output `../src/generated/prisma`)
+and the datasource URL lives in `prisma.config.ts`, not in the schema.
 
 ```prisma
 generator client {
@@ -176,7 +183,7 @@ model Message {
 }
 ```
 
-Hand-edited migration after the first `prisma migrate dev`:
+Hand-edited migration in Iteration 4 (after `DocumentChunk` is added):
 ```sql
 CREATE INDEX IF NOT EXISTS document_chunk_embedding_idx
   ON "DocumentChunk" USING hnsw (embedding vector_cosine_ops);
@@ -184,26 +191,30 @@ CREATE INDEX IF NOT EXISTS document_chunk_embedding_idx
 
 ---
 
-## Iteration 0 — Skeleton
+## Iteration 0 — Skeleton (Step 1)
+
+Keep it minimal: a NestJS app that starts and answers one request. No database, Redis, auth, Swagger or worker yet.
 
 **Tasks**
-- `nest new` project, TypeScript strict, ESLint + Prettier.
-- `config/` module with zod-validated env (see `.env.example` in CLAUDE.md).
-- `PrismaService` global module; first migration enabling `vector` extension.
-- Global `ValidationPipe`, exception filter, `helmet`, `cookie-parser`, CORS for `FRONTEND_URL` (credentials), global `CsrfGuard`.
-- Swagger at `/docs`.
-- `GET /health` → checks Postgres (`SELECT 1`) and Redis (`PING`).
-- `src/worker.ts` bootstrap (empty processor for now) + `start:worker` script.
+- `nest new` (NestJS 12, TypeScript strict, ESM), without the scaffold's `@nestjs/observe` telemetry module.
+- `app.setGlobalPrefix('api')` + `app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' })`.
+- CORS: `origin: FRONTEND_URL`, `credentials: true` (so the frontend can call the API).
+- `PORT` (default 3000) and `FRONTEND_URL` (default http://localhost:5173) from `.env` via `@nestjs/config`; `.env.example`.
+- `GET /health` → `200 { "status": "ok" }`.
+- ESLint + Prettier, Vitest; one unit test for the health controller.
+
+**Endpoints**
+| Method | Path | Response |
+|---|---|---|
+| GET | `/health` | `200 { status: "ok" }` (public) |
 
 **Done when**
-- [ ] `npm run start:dev` and `npm run start:worker` both start cleanly.
-- [ ] App refuses to start with a missing required env var (clear error message).
-- [ ] `/health` returns `{ db: "up", redis: "up" }`.
-- [ ] `/docs` renders.
+- [ ] `npm run start:dev` starts and logs the URL; `curl http://localhost:3000/api/v1/health` returns `{"status":"ok"}`.
+- [ ] `npm run lint`, `npm run build` and `npm run test` pass.
 
 ---
 
-## Iteration 1 — GitHub OAuth login
+## Iteration 1 — GitHub OAuth login (Step 2)
 
 **Endpoints**
 | Method | Path | Notes |
@@ -214,6 +225,15 @@ CREATE INDEX IF NOT EXISTS document_chunk_embedding_idx
 | POST | `/auth/logout` | Revokes the refresh token, clears both cookies → 204 |
 | GET | `/me` | `{ id, username, name, email, avatarUrl, githubProfileUrl, githubConnected, githubScopes, lastLoginAt, createdAt }` (never includes the token) |
 | GET | `/me/github-status` | Checks the stored token against GitHub (`GET /user`) → `{ connected, scopes, rateLimitRemaining }`, for the Settings page |
+
+**Foundations this iteration introduces** (first iteration that needs them, root `CLAUDE.md` → "Conventions by step")
+- `config/`: zod-validated env (`DATABASE_URL`, `DATABASE_URL_TEST`, `GITHUB_*`, `JWT_*`, `COOKIE_SECURE`, `TOKEN_ENCRYPTION_KEY`);
+  the app refuses to start with a missing variable and names it.
+- Prisma + PostgreSQL: `PrismaService` (global), the `User` and `RefreshToken` models (see "Data model"), migration
+  `add_users_and_refresh_tokens`, and `npm run prisma:migrate:test` for the test database.
+- Global exception filter (standard error shape), request-id middleware (`x-request-id`), `ValidationPipe`, `helmet`,
+  `cookie-parser`, Swagger at `/docs`, the Postman collection in `docs/postman/`.
+- e2e test setup against `DATABASE_URL_TEST`.
 
 **Notes**
 - Access JWT payload: `{ sub: userId, username }`, signed with `JWT_SECRET`, TTL from env, delivered only as the `access_token` cookie.
@@ -238,7 +258,7 @@ CREATE INDEX IF NOT EXISTS document_chunk_embedding_idx
 
 ---
 
-## Iteration 2 — Projects & RBAC
+## Iteration 2 — Projects & RBAC (Step 3)
 
 **Endpoints**
 | Method | Path | Role |
@@ -266,7 +286,7 @@ CREATE INDEX IF NOT EXISTS document_chunk_embedding_idx
 
 ---
 
-## Iteration 3 — Connect a GitHub repository
+## Iteration 3 — Connect a GitHub repository (Step 4)
 
 **Endpoints**
 | Method | Path | Role |
@@ -315,7 +335,11 @@ Also add **project members**, the people with access in this app (distinct from 
 
 ---
 
-## Iteration 4 — Ingestion pipeline (BullMQ worker)
+## Iteration 4 — Ingestion pipeline (BullMQ worker) (Step 5)
+
+**Foundations this iteration introduces:** Redis (`REDIS_URL`, now also checked by `GET /health`, which returns
+`{ status, db, redis, timestamp }` and 503 with `details` when one is down), BullMQ + the worker entry point
+(`src/worker.ts`, `npm run start:worker`), the `vector` extension and the `DocumentChunk` model with its HNSW index.
 
 **Queue**: `ingestion`, job `sync-repo { repositoryId }`, attempts 3, exponential backoff, `jobId = repositoryId` to dedupe concurrent syncs.
 
@@ -361,7 +385,7 @@ Also add **project members**, the people with access in this app (distinct from 
 
 ---
 
-## Iteration 5 — AI project assistant
+## Iteration 5 — AI project assistant (Step 6)
 
 **Endpoints**
 | Method | Path | Role |
@@ -402,13 +426,13 @@ Also add **project members**, the people with access in this app (distinct from 
 - [ ] Streaming answer with citations for a question covered by the README.
 - [ ] Unanswerable question → explicit "couldn't find" response.
 - [ ] Live test (`npm run test:live`): a user in project A never gets chunks from project B in answer sources.
-- [ ] 👤 At STOP 2: account B can't open account A's project chat or conversations.
+- [ ] 👤 At the STOP: account B can't open account A's project chat or conversations.
 - [ ] Conversations are private to their user.
 - [ ] Token usage logged per message.
 
 ---
 
-## Iteration 6 — Hardening
+## Iteration 6 — Hardening (Step 7)
 
 - Throttle `/assistant/ask` (e.g., 20/min/user) and `/sync` (e.g., 5/hour/repo).
 - Audit log table/entries: logins, member changes, repo connect/disconnect, questions asked.

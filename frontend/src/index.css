@@ -1,0 +1,84 @@
+:root {
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  line-height: 1.5;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+
+body {
+  margin: 0;
+}
+
+.home {
+  max-width: 40rem;
+  margin: 4rem auto;
+  padding: 0 1.5rem;
+}
+
+.home h1 {
+  margin-bottom: 0.5rem;
+}
+
+.home__intro {
+  color: #59636e;
+}
+
+.api-status {
+  margin-top: 2rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid #d1d9e0;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.api-status p {
+  margin: 0;
+}
+
+.api-status--ok span {
+  color: #1a7f37;
+}
+
+.api-status--error span {
+  color: #d1242f;
+}
+
+.api-status__detail {
+  margin-top: 0.25rem !important;
+  color: #59636e;
+  font-size: 0.875rem;
+}
+
+.api-status button {
+  margin-top: 0.75rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid #d1d9e0;
+  border-radius: 6px;
+  background: #f6f8fa;
+  cursor: pointer;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #f0f6fc;
+    background: #0d1117;
+  }
+  .home__intro,
+  .api-status__detail {
+    color: #9198a1;
+  }
+  .api-status {
+    background: #151b23;
+    border-color: #3d444d;
+  }
+  .api-status button {
+    color: inherit;
+    background: #212830;
+    border-color: #3d444d;
+  }
+}
