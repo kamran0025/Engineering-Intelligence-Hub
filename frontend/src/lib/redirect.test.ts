@@ -8,7 +8,7 @@ import {
 describe('safeRedirectPath', () => {
   it('accepts in-app paths', () => {
     expect(safeRedirectPath('/settings')).toBe('/settings');
-    expect(safeRedirectPath('/projects/123?tab=people')).toBe('/projects/123?tab=people');
+    expect(safeRedirectPath('/repos/acme/api?tab=people')).toBe('/repos/acme/api?tab=people');
   });
 
   it.each([

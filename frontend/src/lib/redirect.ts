@@ -1,5 +1,5 @@
-/** Where a logged-in user lands by default. Step 3 changes this to `/projects`. */
-export const DEFAULT_AUTHENTICATED_PATH = '/settings';
+/** Where a logged-in user lands by default. */
+export const DEFAULT_AUTHENTICATED_PATH = '/repos';
 
 const STORAGE_KEY = 'postLoginRedirect';
 

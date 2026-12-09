@@ -19,7 +19,7 @@ describe('LoginView', () => {
 
   it('shows the three feature highlights', () => {
     render(<LoginView loginUrl={GITHUB_LOGIN_URL} errorMessage={null} />);
-    expect(screen.getByText('Connect repositories')).toBeInTheDocument();
+    expect(screen.getByText('Your repositories')).toBeInTheDocument();
     expect(screen.getByText('Explore insights')).toBeInTheDocument();
     expect(screen.getByText('Ask the AI assistant')).toBeInTheDocument();
   });

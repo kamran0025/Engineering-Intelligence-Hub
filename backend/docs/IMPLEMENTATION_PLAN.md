@@ -7,13 +7,13 @@ and then stops for the user's check. **Build only what the current iteration lis
 `frontend/src/types/api.ts` and the affected frontend code in the same step (`api-contract-sync` skill).
 No mock data anywhere: tests follow the root `CLAUDE.md` → "Testing policy". "Done when" items that need real GitHub/Gemini
 data are checked by the user at the STOP.
-Project-wide rules (stack, access control, pgvector, security) live in `backend/CLAUDE.md`.
+Backend-wide rules (stack, access control, pgvector, security) live in `backend/CLAUDE.md`.
 
 The frontend (`frontend/`, React + Vite, http://localhost:5173) is built alongside the backend.
 Its plan is `frontend/docs/FRONTEND_PLAN.md`. Every endpoint below exists because a frontend page needs it,
 so keep response shapes stable and documented in Swagger. The shared build order is in the root `CLAUDE.md`.
 
-**All endpoint paths in this plan are relative to `/api/v1`** (e.g., `GET /projects` is served at `GET /api/v1/projects`).
+**All endpoint paths in this plan are relative to `/api/v1`** (e.g., `GET /repos` is served at `GET /api/v1/repos`).
 Every endpoint must pass the `api-design` skill checklist before its iteration counts as done.
 
 ### Frontend integration rules
@@ -33,10 +33,11 @@ Every endpoint must pass the `api-design` skill checklist before its iteration c
 ## Data model (Prisma)
 
 The target schema. **Models are added in the iteration that needs them:** `User` + `RefreshToken` in Iteration 1,
-`Project` + `ProjectMember` (+ `ProjectRole`) in Iteration 2, `Repository` (+ `SyncStatus`) in Iteration 3,
-`DocumentChunk` + the `vector` extension in Iteration 4, `Conversation` + `Message` in Iteration 5. Each addition gets
-its own migration (`prisma-change` skill). With Prisma 7, the generator is `prisma-client` (output `../src/generated/prisma`)
-and the datasource URL lives in `prisma.config.ts`, not in the schema.
+`Repository` (+ `SyncStatus`), `DocumentChunk` and the `vector` extension in Iteration 4, `Conversation` + `Message` in
+Iteration 5. Iterations 2 and 3 store nothing: they read GitHub live with the user's own token. There are no project,
+member or role tables: GitHub decides who can see a repository (ADR 0014). Each addition gets its own migration
+(`prisma-change` skill). With Prisma 7, the generator is `prisma-client` (output `../src/generated/prisma`) and the
+datasource URL lives in `prisma.config.ts`, not in the schema.
 
 ```prisma
 generator client {
@@ -60,7 +61,6 @@ model User {
   githubTokenEnc String?
   githubScopes   String?         // scopes granted at last login, shown on the Settings page
   lastLoginAt    DateTime?
-  memberships    ProjectMember[]
   refreshTokens  RefreshToken[]
   conversations  Conversation[]
   createdAt      DateTime        @default(now())
@@ -77,35 +77,6 @@ model RefreshToken {
   createdAt DateTime @default(now())
 }
 
-model Project {
-  id           String          @id @default(uuid())
-  name         String
-  description  String?
-  members      ProjectMember[]
-  repositories Repository[]
-  chunks       DocumentChunk[]
-  conversations Conversation[]
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
-}
-
-enum ProjectRole {
-  OWNER
-  MEMBER
-}
-
-model ProjectMember {
-  userId    String
-  projectId String
-  role      ProjectRole
-  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
-
-  @@id([userId, projectId])
-  @@index([projectId])
-}
-
 enum SyncStatus {
   QUEUED
   RUNNING
@@ -113,30 +84,32 @@ enum SyncStatus {
   FAILED
 }
 
+// One row per GitHub repository, shared by everyone who can see the repo on GitHub.
+// Created on the first sync. Access is checked against GitHub (RepoAccessGuard), never stored here.
 model Repository {
-  id            String          @id @default(uuid())
-  projectId     String
-  owner         String
-  name          String
-  defaultBranch String?
-  metadata      Json?           // description, languages, topics, stars, recent commits, open PR/issue counts
-  summary       String?         // AI-generated project summary, produced at the end of each sync
-  techStack     Json?           // parsed from manifests: { languages, frameworks, dependencies[], devDependencies[] }
-  fileTree      Json?           // depth-limited directory structure for the Project Details page
-  syncStatus    SyncStatus      @default(QUEUED)
-  syncError     String?
-  lastSyncedAt  DateTime?
-  connectedById String
-  project       Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  chunks        DocumentChunk[]
-  createdAt     DateTime        @default(now())
+  id             String          @id @default(uuid())
+  githubId       Int             @unique   // GitHub's repo id: survives renames and transfers
+  owner          String                    // current owner login (updated on each sync)
+  name           String                    // current repo name (updated on each sync)
+  defaultBranch  String?
+  metadata       Json?           // description, languages, topics, stars, recent commits, open PR/issue counts
+  summary        String?         // AI-generated repository summary, produced at the end of each sync
+  techStack      Json?           // parsed from manifests: { languages, frameworks, dependencies[], devDependencies[] }
+  fileTree       Json?           // depth-limited directory structure for the repository page
+  syncStatus     SyncStatus      @default(QUEUED)
+  syncError      String?
+  lastSyncedAt   DateTime?
+  lastSyncedById String?         // the user whose token ran the last sync
+  chunks         DocumentChunk[]
+  conversations  Conversation[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
-  @@unique([projectId, owner, name])
+  @@index([owner, name])
 }
 
 model DocumentChunk {
   id           String     @id @default(uuid())
-  projectId    String
   repositoryId String
   sourceType   String     // readme | doc | code | manifest | file_tree | commit | pull_request | issue | repo_metadata
   sourceRef    String     // file path or PR/issue number — used for incremental sync
@@ -147,27 +120,26 @@ model DocumentChunk {
   contentHash  String
   tokenCount   Int?
   embedding    Unsupported("vector(768)")?
-  project      Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
   repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
   @@unique([repositoryId, sourceRef, chunkIndex])
-  @@index([projectId])
+  @@index([repositoryId])
 }
 
 model Conversation {
-  id        String    @id @default(uuid())
-  projectId String
-  userId    String
-  title     String?
-  messages  Message[]
-  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id           String     @id @default(uuid())
+  repositoryId String
+  userId       String
+  title        String?
+  messages     Message[]
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
-  @@index([projectId, userId])
+  @@index([repositoryId, userId])
 }
 
 model Message {
@@ -214,7 +186,7 @@ Keep it minimal: a NestJS app that starts and answers one request. No database, 
 
 ---
 
-## Iteration 1 — GitHub OAuth login (Step 2)
+## Iteration 1 — GitHub OAuth login (Step 2) ✅
 
 **Endpoints**
 | Method | Path | Notes |
@@ -258,100 +230,118 @@ Keep it minimal: a NestJS app that starts and answers one request. No database, 
 
 ---
 
-## Iteration 2 — Projects & RBAC (Step 3)
+## Iteration 2 — My repositories (Step 3) — built, waiting for the user's check
+
+A logged-in user sees **their own GitHub repositories**: the ones they own or are a collaborator on, fetched live from
+GitHub with their own token (ADR 0014). Nothing is stored. The first version of this step (hub projects with members and
+roles, ADR 0013) was replaced.
 
 **Endpoints**
-| Method | Path | Role |
+| Method | Path | Response |
 |---|---|---|
-| POST | `/projects` | any authenticated user (creator becomes OWNER) |
-| GET | `/projects` | lists only projects the user is a member of. Each item: `{ id, name, description, myRole, memberCount, repositories: [{ id, fullName, syncStatus, lastSyncedAt }] }` (feeds the Projects Dashboard) |
-| GET | `/projects/:projectId` | MEMBER+ |
-| PATCH | `/projects/:projectId` | OWNER |
-| DELETE | `/projects/:projectId` | OWNER |
-| GET | `/projects/:projectId/members` | MEMBER+ |
-| POST | `/projects/:projectId/members` `{ githubUsername, role }` | OWNER |
-| PATCH | `/projects/:projectId/members/:userId` `{ role }` | OWNER |
-| DELETE | `/projects/:projectId/members/:userId` | OWNER |
+| GET | `/repos?q=&type=all\|owner\|collaborator&page=1&pageSize=20` | `200 { items: RepoSummaryDto[], page, pageSize, total }` |
+
+- Query: `q` (optional, case-insensitive match on `fullName` and `description`), `type` (default `all`), `page` (default 1),
+  `pageSize` (default 20, max 100).
+- `RepoSummaryDto`:
+  `{ githubId: number, owner, name, fullName, description: string | null, private: boolean, htmlUrl, defaultBranch,
+  language: string | null, stargazersCount, forksCount, openIssuesCount, myAccess: 'owner' | 'collaborator',
+  permission: 'admin' | 'maintain' | 'write' | 'triage' | 'read', pushedAt: string | null, updatedAt: string }`.
+- Errors: 401 no session; 400 validation; 429 GitHub rate limit (with `Retry-After`); 502 with
+  `details.reason: "github_reauth_required"` (token revoked on GitHub: logging in again fixes it; the frontend shows a
+  "Log in with GitHub again" button); 502 "GitHub is unavailable".
+
+**Foundations this iteration introduces** (root `CLAUDE.md` → "Conventions by step")
+- The GitHub client wrapper in `src/github/` (`github-integration` skill): one shared `GithubHttp` (`fetch` with a timeout,
+  one retry on 5xx/network errors, rate-limit logging, error classification via `classifyGithubResponse`) and
+  `GithubClientFactory.forUser(userId)`, which decrypts the user's stored token and returns a client bound to it. No Octokit.
+- Pagination envelopes: `PaginationQueryDto` + `Paginated<T>` in `src/common/dto/`.
 
 **Notes**
-- `@ProjectRole(ProjectRole.OWNER)` decorator + `ProjectRoleGuard` reading `projectId` from route params; attaches `request.projectMembership`.
-- Role hierarchy: OWNER ⊇ MEMBER.
-- Adding a member: the user must have logged in at least once (exists in `User`); otherwise 404 with a clear message. (Pending invites are a Phase 2 feature.)
-- Prevent removing/demoting the last OWNER.
+- The backend calls GitHub `GET /user/repos?affiliation=owner,collaborator&sort=pushed&per_page=100` page by page
+  (capped at 10 pages = 1000 repos) with the requesting user's token, maps each repo to `RepoSummaryDto` (`myAccess` =
+  `owner` when the user owns it, otherwise `collaborator`; `permission` = the highest of GitHub's `permissions` flags),
+  filters by `q` and `type`, then paginates in memory.
+- Only repos the user owns or was added to as a collaborator are listed. Repos seen only through organization
+  membership are left out (the user's choice at the Step 3 check).
+- No caching in Step 3 (Redis arrives in Step 5).
 
 **Done when**
-- [ ] e2e: owner / member / non-member matrix for every route above (non-member → 404, member on owner route → 403).
-- [ ] Cannot remove the last owner.
-- [ ] `GET /projects` never returns projects the user isn't in.
+- [ ] Unit tests: repo mapper (`myAccess`, `permission`), `q`/`type` filter, in-memory pagination, GitHub error mapping.
+- [ ] e2e: `GET /repos` without a session → 401; invalid `type`, `page` or `pageSize` → 400.
+- [ ] Swagger documents the endpoint, its DTOs and error responses; the Postman collection has the request.
+- [ ] 👤 At the STOP: accounts A and B each see only their own repos (owned and collaborator, no organization-only
+  repos), including private ones; search and the Owner / Collaborator filter work.
 
 ---
 
-## Iteration 3 — Connect a GitHub repository (Step 4)
+## Iteration 3 — Repository details (Step 4)
 
-**Endpoints**
-| Method | Path | Role |
-|---|---|---|
-| POST | `/projects/:projectId/repositories` `{ owner, name }` or `{ url }` | OWNER |
-| GET | `/projects/:projectId/repositories` | MEMBER+ |
-| GET | `/projects/:projectId/repositories/:repoId` | MEMBER+ |
-| GET | `/projects/:projectId/repositories/:repoId/pulls?state=open` | MEMBER+ |
-| GET | `/projects/:projectId/repositories/:repoId/issues?state=open` | MEMBER+ |
-| DELETE | `/projects/:projectId/repositories/:repoId` | OWNER |
+Repository insights are **proxied live from GitHub with the requesting user's own token**. Nothing is stored and no guard
+is needed: GitHub's answer to each call is the access check (ADR 0014). A GitHub 404 (repo doesn't exist or the user
+can't see it) → our **404** "Repository not found or no access".
 
-**Repository insights endpoints (feed the Project Details page)**. All are MEMBER+ and paginated where it makes sense.
-
+**Endpoints** (all under `/repos/:owner/:name`, all need a session, paginated where it makes sense)
 | Method | Path | Source (GitHub REST) | Returns |
 |---|---|---|---|
-| GET | `.../repositories/:repoId/overview` | DB snapshot + `/repos/{o}/{r}` | stars, forks, watchers, open issues/PRs, default branch, created/pushed dates, topics, license, AI `summary` |
-| GET | `.../repositories/:repoId/commits?page=` | `/repos/{o}/{r}/commits` | sha, message, author (login, avatar), date, url |
-| GET | `.../repositories/:repoId/pulls?state=&page=` | `/pulls` + `/pulls/{n}/reviews` + `requested_reviewers` | number, title, author, state, created/merged, **reviewers** (requested + reviewed, with review state), url |
-| GET | `.../repositories/:repoId/contributors` | `/contributors` | login, avatar, contributions |
-| GET | `.../repositories/:repoId/collaborators` | `/collaborators` | login, avatar, permission. **Needs push access on the repo**: if GitHub returns 403, respond `{ available: false, reason }` instead of an error |
-| GET | `.../repositories/:repoId/languages` | `/languages` | `{ language: bytes }` + percentages |
-| GET | `.../repositories/:repoId/tech-stack` | DB `techStack` (parsed during sync) | languages, frameworks, dependencies, devDependencies |
-| GET | `.../repositories/:repoId/structure` | DB `fileTree` | depth-limited tree (default depth 3) |
-| GET | `.../repositories/:repoId/activity?page=` | `/repos/{o}/{r}/events` | normalized feed: type (push, PR opened/merged, issue, review, release), actor, title, url, timestamp |
+| GET | `/repos/:owner/:name` | `/repos/{o}/{n}` | overview: description, stars, forks, watchers, open issues, default branch, created/pushed dates, topics, license, private, `htmlUrl`, the caller's `permission` |
+| GET | `.../commits?page=` | `/repos/{o}/{n}/commits` | sha, message, author (login, avatar), date, url |
+| GET | `.../pulls?state=&page=` | `/pulls` + `/pulls/{n}/reviews` + `requested_reviewers` | number, title, author, state, created/merged, **reviewers** (requested + reviewed, with review state), url |
+| GET | `.../issues?state=&page=` | `/issues` (skip items that are PRs) | number, title, author, state, labels, comments, created/closed, url |
+| GET | `.../contributors` | `/contributors` | login, avatar, contributions |
+| GET | `.../collaborators` | `/collaborators` | login, avatar, permission. **Needs push access on the repo**: if GitHub returns 403, respond `{ available: false, reason: 'requires_push_access' }` instead of an error |
+| GET | `.../languages` | `/languages` | `{ language: bytes }` + percentages |
+| GET | `.../activity?page=` | `/repos/{o}/{n}/events` | normalized feed: type (push, PR opened/merged, issue, review, release), actor, title, url, timestamp |
 
-Also add **project members**, the people with access in this app (distinct from GitHub collaborators), to `GET /projects/:projectId`.
-
-**Insights notes**
-- Cache GitHub proxy responses in Redis for 5 minutes per `(repoId, endpoint, params)` to stay inside GitHub rate limits.
-- Normalize GitHub payloads into small DTOs. Never return raw GitHub JSON to the frontend.
-- When the project has several repos, the frontend picks one with a repo switcher. Every endpoint is per repo.
+**Foundations this iteration introduces:** `@nestjs/throttler` (a sensible global default per user), live tests
+(`npm run test:live`, run only when `GITHUB_TEST_TOKEN` is set).
 
 **Notes**
-- `GithubClientFactory.forUser(userId)` → decrypts token → returns Octokit instance.
-- On connect: verify access with `GET /repos/{owner}/{repo}` using the connecting owner's token; on 404/403 return a clear error.
-- Snapshot into `metadata`: description, topics, languages (`/languages`), default branch, stars, last 10 commits, open PR/issue counts.
-- PR/issue list endpoints proxy GitHub live using the connecting owner's token (members don't need their own repo access in MVP — document this decision).
-- Handle GitHub rate limits: read `x-ratelimit-remaining`, return 429 with retry info when exhausted.
-- Connecting a repo enqueues a `sync-repo` job (processor implemented in Iteration 4; stub it here).
+- Every call goes through `GithubClientFactory.forUser(userId)`: the requesting user's own token, never another user's.
+- Normalize GitHub payloads into small DTOs. Never return raw GitHub JSON to the frontend.
+- GitHub list endpoints don't return totals: use `{ items, nextCursor }` (or `{ items, page, hasNextPage }` from the `Link` header).
+- Rate limits: a 403/429 with `x-ratelimit-remaining: 0` → 429 with `Retry-After`.
+- No caching yet (Redis arrives in Step 5).
 
 **Done when**
-- [ ] Owner can connect a public and a private repo they can access.
-- [ ] Inaccessible repo → clear 4xx error.
-- [ ] Members can view metadata/PRs/issues; non-members get 404.
-- [ ] Duplicate connect → 409.
+- [ ] Unit tests for every mapper (PR reviewers, issues without PRs, activity normalization, language percentages) and the
+  collaborators 403 → `{ available: false }` mapping.
+- [ ] e2e: every route → 401 without a session; invalid query params → 400.
+- [ ] Live tests: a public repo returns overview, commits and PRs; a repo the test token can't see → 404.
+- [ ] 👤 At the STOP: open a real repo and explore it; opening a repo you can't access on GitHub shows "not found".
 
 ---
 
-## Iteration 4 — Ingestion pipeline (BullMQ worker) (Step 5)
+## Iteration 4 — Sync & insights: ingestion pipeline (BullMQ worker) (Step 5)
 
 **Foundations this iteration introduces:** Redis (`REDIS_URL`, now also checked by `GET /health`, which returns
 `{ status, db, redis, timestamp }` and 503 with `details` when one is down), BullMQ + the worker entry point
-(`src/worker.ts`, `npm run start:worker`), the `vector` extension and the `DocumentChunk` model with its HNSW index.
+(`src/worker.ts`, `npm run start:worker`), the `Repository` model, the `vector` extension and the `DocumentChunk` model
+with its HNSW index, the `RepoAccessGuard`, and a short Redis cache for GitHub responses
+(`gh:{userId}:{owner}/{name}:{endpoint}:{hash}`, `GITHUB_CACHE_TTL_SECONDS`).
 
-**Queue**: `ingestion`, job `sync-repo { repositoryId }`, attempts 3, exponential backoff, `jobId = repositoryId` to dedupe concurrent syncs.
+**`RepoAccessGuard`** (ADR 0014) on every repo route that reads stored data:
+- Calls GitHub `GET /repos/{owner}/{name}` with the caller's token, cached in Redis ~5 min per user + repo.
+- Attaches `request.repoAccess = { githubId, owner, name, permission }`. No access (GitHub 404/403) → **404**
+  "Repository not found or no access".
+- Stored rows are looked up by `githubId` (from `request.repoAccess`), never by the `:owner/:name` in the URL alone.
+- `@RequireRepoPermission('write')` → 403 when the caller's permission is below `write` (owner or a collaborator with push access).
+
+**Queue**: `ingestion`, job `sync-repo { repositoryId, userId }`, attempts 3, exponential backoff, `jobId = repositoryId`
+to dedupe concurrent syncs. **The job uses the token of the user who started it** (`userId`), stored as `lastSyncedById`.
 
 **Endpoints**
-| Method | Path | Role |
+| Method | Path | Access |
 |---|---|---|
-| POST | `/projects/:projectId/repositories/:repoId/sync` | OWNER |
-| GET | `/projects/:projectId/repositories/:repoId/sync-status` | MEMBER+ |
+| POST | `/repos/:owner/:name/sync` | `RepoAccessGuard` + `@RequireRepoPermission('write')`. Creates the `Repository` row (keyed by `githubId`) on first sync, enqueues the job → 202 |
+| GET | `/repos/:owner/:name/sync-status` | `RepoAccessGuard` → `{ status, stage, progress, lastSyncedAt, error }` (`status: 'NOT_SYNCED'` when there's no row yet) |
+| GET | `/repos/:owner/:name/summary` | `RepoAccessGuard` → AI summary (null until the first sync) |
+| GET | `/repos/:owner/:name/tech-stack` | `RepoAccessGuard` → languages, frameworks, dependencies, devDependencies |
+| GET | `/repos/:owner/:name/structure` | `RepoAccessGuard` → depth-limited file tree (default depth 3) |
 
 **Processor steps**
-1. Set `syncStatus = RUNNING`.
-2. Fetch sources via GitHub REST:
+1. Set `syncStatus = RUNNING`; update `owner`/`name`/`defaultBranch` from GitHub (renames are followed through `githubId`).
+2. Fetch sources via GitHub REST with the starting user's token:
    - Tree of default branch (`git/trees/{branch}?recursive=1`) → pick `README*`, `docs/**`, `**/*.md`, `**/*.mdx`, `ADR*/**`, plus `package.json` / top-level config (skip `node_modules`, `vendor`, `dist`, files > 200 KB).
    - Last N (e.g., 50) PRs and issues: title + body + labels + reviewers (skip PRs from the issues endpoint).
    - Last N (e.g., 100) commit messages, grouped into chunks of ~20 commits ("commit" source type).
@@ -359,7 +349,7 @@ Also add **project members**, the people with access in this app (distinct from 
    - **Manifests** (`package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `pom.xml`, `build.gradle`, `Gemfile`, `composer.json`):
      parse them into `Repository.techStack`, and index them as "manifest" chunks.
    - **File tree**: save a depth-limited tree to `Repository.fileTree` and index a text rendering of it as a "file_tree" chunk,
-     so the chat can answer "how is this project structured?".
+     so the chat can answer "how is this repository structured?".
    - **Source code (light indexing, needed for codebase/API questions in the chat)**: source files with allowed extensions
      (`.ts .tsx .js .jsx .py .go .java .kt .rb .php .cs .rs`). Skip tests, generated files, lockfiles and files over 100 KB.
      Cap at `MAX_CODE_FILES` (default 300), prioritizing entry points, routes/controllers, services, models/schemas and configs.
@@ -369,41 +359,44 @@ Also add **project members**, the people with access in this app (distinct from 
 4. Compute `contentHash` (SHA-256) per chunk; skip unchanged chunks; delete chunks whose `sourceRef` no longer exists.
 5. `embedMany` in batches (e.g., 50), `outputDimensionality: 768`, `taskType: RETRIEVAL_DOCUMENT`, L2-normalize.
 6. Upsert chunks via raw SQL with `::vector`.
-7. **Generate the project summary**: one Gemini call (`generateText`) over the README, repo metadata, tech stack and file tree,
+7. **Generate the repository summary**: one Gemini call (`generateText`) over the README, repo metadata, tech stack and file tree,
    which produces a 150–250 word summary (purpose, main components, stack, how to run). Save it to `Repository.summary`.
    Run it only when those inputs changed.
-8. Set `syncStatus = READY`, `lastSyncedAt = now()`; on final failure `FAILED` + `syncError`.
+8. Set `syncStatus = READY`, `lastSyncedAt = now()`, `lastSyncedById`; on final failure `FAILED` + `syncError`.
    Report progress (`job.updateProgress({ stage, processed, total })`) so `GET /sync-status` can return
    `{ status, stage, progress, lastSyncedAt, error }` for the frontend's progress indicator.
 
 **Done when**
-- [ ] Connecting a real repo results in `READY` with chunks in DB.
+- [ ] Syncing a real repo results in `READY` with chunks in DB.
 - [ ] Re-sync with no changes performs 0 embedding calls.
 - [ ] Editing one doc re-embeds only that doc's chunks.
 - [ ] A failing job ends `FAILED` with an error message after retries.
-- [ ] Unit tests for chunker and hash/diff logic.
+- [ ] Unit tests for chunker, hash/diff logic and the permission comparison (`read` < `triage` < `write` < `maintain` < `admin`).
+- [ ] e2e: every new route → 401 without a session; `POST /sync` without the CSRF header → 403.
+- [ ] Live tests: `RepoAccessGuard` → 404 for a repo the test token can't see; `permission` read correctly for an owned repo.
+- [ ] 👤 At the STOP: sync a real repo, refresh to see status and results; a user without write access can't start a sync.
 
 ---
 
-## Iteration 5 — AI project assistant (Step 6)
+## Iteration 5 — AI repository assistant (Step 6)
 
-**Endpoints**
-| Method | Path | Role |
+**Endpoints** (all behind `JwtAuthGuard` + `RepoAccessGuard`; conversations are the caller's own only)
+| Method | Path | Notes |
 |---|---|---|
-| POST | `/projects/:projectId/assistant/ask` `{ question, conversationId? }` | MEMBER+ (streams) |
-| GET | `/projects/:projectId/conversations` | MEMBER+ (own only) |
-| GET | `/projects/:projectId/conversations/:id` | MEMBER+ (own only) |
-| DELETE | `/projects/:projectId/conversations/:id` | MEMBER+ (own only) |
+| POST | `/repos/:owner/:name/assistant/ask` `{ question, conversationId? }` | streams; the repo must have been synced (otherwise 409 "Repository not synced yet") |
+| GET | `/repos/:owner/:name/conversations` | the caller's conversations for this repo |
+| GET | `/repos/:owner/:name/conversations/:id` | own only (someone else's → 404) |
+| DELETE | `/repos/:owner/:name/conversations/:id` | own only (someone else's → 404) |
 
 **Flow**
-1. Guards (JWT + project membership).
+1. Guards (JWT + `RepoAccessGuard`), then load the `Repository` row by `request.repoAccess.githubId`.
 2. Embed question (`taskType: RETRIEVAL_QUERY`, 768 dims, normalized).
 3. Retrieval (raw SQL):
    ```sql
    SELECT id, "sourceType", "sourceUrl", title, content,
           1 - (embedding <=> $1::vector) AS score
    FROM "DocumentChunk"
-   WHERE "projectId" = $2 AND embedding IS NOT NULL
+   WHERE "repositoryId" = $2 AND embedding IS NOT NULL
    ORDER BY embedding <=> $1::vector
    LIMIT 8;
    ```
@@ -417,17 +410,17 @@ Also add **project members**, the people with access in this app (distinct from 
 6. If no chunks pass the threshold, answer that the indexed docs don't cover it (still log it).
 
 **System prompt (starting point)**
-> You are an engineering assistant for the project "{projectName}". Answer only using the context below.
+> You are an engineering assistant for the repository "{owner}/{name}". Answer only using the context below.
 > Cite sources inline as [1], [2] matching the numbered context. If the context does not contain the
-> answer, say "I couldn't find this in the project's indexed documentation" and suggest where to look.
+> answer, say "I couldn't find this in the repository's indexed documentation" and suggest where to look.
 > Never invent file names, APIs, or decisions.
 
 **Done when**
 - [ ] Streaming answer with citations for a question covered by the README.
 - [ ] Unanswerable question → explicit "couldn't find" response.
-- [ ] Live test (`npm run test:live`): a user in project A never gets chunks from project B in answer sources.
-- [ ] 👤 At the STOP: account B can't open account A's project chat or conversations.
-- [ ] Conversations are private to their user.
+- [ ] Live test (`npm run test:live`): chunks from repo X never appear in answers about repo Y.
+- [ ] e2e: another user's conversation → 404; conversation routes → 401 without a session.
+- [ ] 👤 At the STOP: account B can't see account A's conversations, and can't chat about a repo B can't access on GitHub.
 - [ ] Token usage logged per message.
 
 ---
@@ -435,22 +428,23 @@ Also add **project members**, the people with access in this app (distinct from 
 ## Iteration 6 — Hardening (Step 7)
 
 - Throttle `/assistant/ask` (e.g., 20/min/user) and `/sync` (e.g., 5/hour/repo).
-- Audit log table/entries: logins, member changes, repo connect/disconnect, questions asked.
+- Audit log table/entries: logins, syncs started, questions asked.
 - Eval set: `docs/eval/questions.json` (10–20 Q&A with expected source paths) + `npm run eval` script reporting hit-rate@8 and answer-has-citation rate.
-- `npm run reindex:all` script that queues a full re-sync of every repository (used by the `rag-change` skill).
+- `npm run reindex:all` script that queues a full re-sync of every repository (used by the `rag-change` skill), each with
+  the token of the user who last synced it.
 - Postman collection + environment in `docs/postman/`.
 - README: local setup (Postgres + pgvector, Redis, GitHub OAuth App, Gemini key), scripts, architecture diagram.
 
 **Done when**
-- [ ] All tests green; eval script runs; README lets a new dev run the project from scratch without Docker.
+- [ ] All tests green; eval script runs; README lets a new dev run the app from scratch without Docker.
 
 ---
 
 ## Phase 2 backlog (do not build in Phase 1)
+- Grouping repositories into projects/workspaces (and asking the assistant across several repos).
 - Migrate GitHub OAuth App → GitHub App (fine-grained read-only, per-repo installation tokens, webhooks for auto re-sync).
 - Jira integration (OAuth 2.0 3LO), PR ↔ ticket linking.
 - Onboarding / handover document generation.
 - Activity tracking + Socket.IO live feed and sync-status push.
 - File uploads (local → Cloudinary/S3) as additional knowledge sources.
 - Full code-level indexing (AST-aware chunking, whole repo, symbol graph). Phase 1 only does the light, capped indexing above.
-- Pending invites for users who haven't logged in yet.

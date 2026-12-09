@@ -6,11 +6,11 @@ description: Use when changing backend/prisma/schema.prisma, creating or editing
 # Prisma change
 
 ## Schema conventions
-- Models PascalCase singular (`ProjectMember`). Fields camelCase. Enums PascalCase with UPPER_CASE values.
+- Models PascalCase singular (`DocumentChunk`). Fields camelCase. Enums PascalCase with UPPER_CASE values.
 - IDs: `String @id @default(uuid())`. Every model has `createdAt DateTime @default(now())`; mutable models also have `updatedAt @updatedAt`.
-- Every foreign key has an explicit relation and `onDelete` (usually `Cascade` for project-owned data).
-- Add `@@index` for every column used in `where` or a join (especially `projectId`, `userId`).
-- Use `@@unique` to enforce business rules (`[projectId, owner, name]`) instead of check-then-insert in code.
+- Every foreign key has an explicit relation and `onDelete` (usually `Cascade` for repository-owned data).
+- Add `@@index` for every column used in `where` or a join (especially `repositoryId`, `userId`).
+- Use `@@unique` to enforce business rules (`githubId @unique`, `[repositoryId, sourceRef, chunkIndex]`) instead of check-then-insert in code.
 - `Json` fields hold denormalized snapshots only (GitHub metadata). Document their shape with a TypeScript type in `src/<feature>/types.ts`.
 - Encrypted columns end in `Enc` (`githubTokenEnc`) and must never be mapped into response DTOs.
 

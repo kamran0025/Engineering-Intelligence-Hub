@@ -7,8 +7,8 @@ Two apps, each run manually on the developer's machine (no Docker):
 | `backend/` | NestJS API (+ BullMQ worker from Step 5), API base http://localhost:3000/api/v1 | `backend/CLAUDE.md` | `backend/docs/IMPLEMENTATION_PLAN.md` |
 | `frontend/` | React + Vite + TypeScript web app, http://localhost:5173 | `frontend/CLAUDE.md` | `frontend/docs/FRONTEND_PLAN.md` |
 
-Phase 1 (MVP) features: **GitHub login (the only login method)**, GitHub repository integration, AI project assistant (RAG),
-project-level access control.
+Phase 1 (MVP) features: **GitHub login (the only login method)**, GitHub repository integration (the user's own repos),
+AI repository assistant (RAG), access decided by GitHub (ADR 0014).
 
 **Project path:** keep the repo in a folder path **without a colon (`:`)**. npm and npx add `node_modules/.bin` to `PATH`,
 and a colon splits that entry, so `npm run dev`, `npx prisma` and every other tool command fail with "not found".
@@ -31,10 +31,10 @@ The app is built in 7 steps. **Each step is built in both apps, then we stop** (
 |---|---|---|---|---|
 | 1 | Skeleton | Iteration 0: Nest app listening on :3000, `GET /health` | F0: Vite + React + TS, Jest + RTL, home page shows if the API is reachable | Both apps start; the page says the API is reachable |
 | 2 | GitHub login | Iteration 1: Prisma + `User`/`RefreshToken` schema, GitHub OAuth, cookie sessions, `/me`, logout | F1: Login, auth callback, Settings | Log in with both GitHub accounts, see each profile, log out |
-| 3 | Projects | Iteration 2: projects & RBAC | F2: Projects Dashboard | A creates projects and adds B; B only sees projects they're in |
-| 4 | Project Details | Iteration 3: connect repo + insights | F3 part 1: stats, commits, PRs, people, activity, members | Connect a real repo and explore it; B can view, not manage |
-| 5 | Sync & insights | Iteration 4: Redis + worker, ingestion + summary | F3 part 2: sync status, summary, tech stack, libraries, structure | Sync a real repo, refresh to see status and results |
-| 6 | AI Chat | Iteration 5: AI assistant | F4: AI Chat | Ask real questions, get answers with sources; B can't see A's chats |
+| 3 | My repositories | Iteration 2: GitHub client wrapper + `GET /repos` | F2: Repositories dashboard (`/repos`) | A and B each see only their own repos (owned, collaborator), search/filter works, private repos show |
+| 4 | Repository details | Iteration 3: repo insights proxied live from GitHub with the user's own token, `@nestjs/throttler` | F3 part 1: `/repos/:owner/:name` page: stats, commits, PRs with reviewers, issues, contributors, collaborators, languages, activity | Open a real repo and explore it; opening a repo you can't access on GitHub shows "not found" |
+| 5 | Sync & insights | Iteration 4: Redis + BullMQ worker, `Repository` model keyed by GitHub repo id, `RepoAccessGuard`, ingestion + summary | F3 part 2: sync status, summary, tech stack, libraries, structure | Sync a real repo, refresh to see status/results; a user without write access can't start a sync |
+| 6 | AI Chat | Iteration 5: AI assistant per repository | F4: chat on the repo page | Ask real questions, get answers with sources; B can't see A's conversations; B can't chat about a repo B can't access |
 | 7 | Hardening | Iteration 6: hardening | F5: polish | Full demo run-through with both accounts |
 
 ## Conventions by step
@@ -51,9 +51,9 @@ The rules in `backend/CLAUDE.md`, `frontend/CLAUDE.md` and the skills describe t
 | Backend: standard error shape + global exception filter + `x-request-id`, `ValidationPipe` + DTOs, Swagger at `/docs` | 2 |
 | Backend: e2e tests on the test database (`DATABASE_URL_TEST`) | 2 |
 | Frontend: React Router, Redux Toolkit + RTK Query (axios base query), `ApiError`, Tailwind + shadcn/ui, `src/types/api.ts` contract | 2 |
-| Backend: `ProjectRoleGuard` + access-control e2e matrix, pagination envelopes | 3 |
-| Backend: GitHub API client wrapper (`github-integration` skill), `@nestjs/throttler` | 4 |
-| Backend: Redis, BullMQ worker (`npm run start:worker`), pgvector extension + `DocumentChunk` | 5 |
+| Backend: GitHub API client wrapper in `src/github/` (`github-integration` skill), pagination envelopes | 3 |
+| Backend: `@nestjs/throttler`, live tests (`npm run test:live`) | 4 |
+| Backend: Redis, BullMQ worker (`npm run start:worker`), pgvector extension + `DocumentChunk`, `RepoAccessGuard` + access e2e tests | 5 |
 | Backend: Gemini (AI SDK), vector search, chat streaming (`rag-change` skill) | 6 |
 | ADRs (`adr` skill) | whenever a real decision is made |
 
@@ -65,7 +65,9 @@ The rules in `backend/CLAUDE.md`, `frontend/CLAUDE.md` and the skills describe t
     components rendered with props or a real store. A component that needs API data is checked by the user at the STOP.
   - **Backend unit tests (Vitest)** of pure logic with small inline inputs: chunker, hashing, crypto, mappers, error mapping.
   - **Backend e2e tests** (from Step 2) against a separate **test database** (`DATABASE_URL_TEST`): the tests create their own
-    users, projects and memberships through the real services, then check auth, validation and the access-control matrix.
+    users through the real services, then check auth, validation and (from Step 5) the `RepoAccessGuard` and per-user
+    conversations. Whether a user can see a repository is GitHub's decision (ADR 0014): that part is verified by live tests
+    and by the user at the STOP.
     Test sessions are issued by the real `AuthCookieService`.
   - **Live tests** (`npm run test:live` in `backend/`, from Step 4, run only when `GITHUB_TEST_TOKEN` and the Gemini key are set):
     real GitHub and Gemini calls.
@@ -84,7 +86,7 @@ the rules already introduced (table above):
 | `adr` | `.claude/skills/` (root) | Making or changing an architecture decision |
 | `api-design` | `backend/.claude/skills/` | Designing or changing **any** backend endpoint |
 | `backend-feature` | `backend/.claude/skills/` | Adding a NestJS module, endpoint or service |
-| `access-control-check` | `backend/.claude/skills/` | Touching any project-scoped route, service method or query (from Step 3) |
+| `access-control-check` | `backend/.claude/skills/` | Touching any repo-scoped route, service method or query (from Step 3) |
 | `prisma-change` | `backend/.claude/skills/` | Changing `schema.prisma` or writing a migration |
 | `github-integration` | `backend/.claude/skills/` | Any code that calls the GitHub API |
 | `rag-change` | `backend/.claude/skills/` | Changing ingestion, chunking, embeddings, retrieval or prompts |
@@ -99,4 +101,4 @@ the rules already introduced (table above):
 - Auth (Step 2): **GitHub OAuth only, cookie-based sessions**. The access and refresh tokens are httpOnly cookies set by the
   backend. Frontend code never sees or stores a token. axios sends cookies (`withCredentials: true`) and
   `X-Requested-With: XMLHttpRequest` (CSRF check).
-- Errors (Step 2): `{ statusCode, error, message, details?, requestId }`. Non-members get 404 on project routes (Step 3).
+- Errors (Step 2): `{ statusCode, error, message, details?, requestId }`. A repo the user can't access on GitHub → 404 "Repository not found or no access" (Step 3, ADR 0014).

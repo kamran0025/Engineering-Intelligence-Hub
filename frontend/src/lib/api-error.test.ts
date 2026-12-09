@@ -1,5 +1,5 @@
 import { AxiosError, AxiosHeaders } from 'axios';
-import { getErrorMessage, isApiError, toApiError } from './api-error';
+import { getErrorMessage, isApiError, isGithubReauthError, toApiError } from './api-error';
 
 const config = { headers: new AxiosHeaders() };
 
@@ -18,14 +18,14 @@ describe('toApiError', () => {
     const error = responseError(404, {
       statusCode: 404,
       error: 'Not Found',
-      message: 'Project not found',
+      message: 'Repository not found or no access',
       details: null,
       requestId: 'req-1',
     });
     expect(toApiError(error)).toEqual({
       statusCode: 404,
       error: 'Not Found',
-      message: 'Project not found',
+      message: 'Repository not found or no access',
       details: undefined,
       requestId: 'req-1',
     });
@@ -84,5 +84,20 @@ describe('isApiError / getErrorMessage', () => {
     );
     expect(getErrorMessage({ name: 'Error', message: 'Serialized' })).toBe('Serialized');
     expect(getErrorMessage(undefined, 'Fallback')).toBe('Fallback');
+  });
+});
+
+describe('isGithubReauthError', () => {
+  const base = { statusCode: 502, error: 'Bad Gateway', message: 'Log in with GitHub again.' };
+
+  it('is true for the 502 whose details.reason asks for a new GitHub login', () => {
+    expect(isGithubReauthError({ ...base, details: { reason: 'github_reauth_required' } })).toBe(true);
+  });
+
+  it('is false for other errors', () => {
+    expect(isGithubReauthError({ ...base, message: 'GitHub is unavailable' })).toBe(false);
+    expect(isGithubReauthError({ ...base, details: { reason: 'something_else' } })).toBe(false);
+    expect(isGithubReauthError({ ...base, details: null })).toBe(false);
+    expect(isGithubReauthError(new Error('boom'))).toBe(false);
   });
 });

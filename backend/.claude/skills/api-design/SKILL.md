@@ -13,11 +13,13 @@ Every endpoint in `backend/` must follow these rules. Work through the checklist
 
 ## 1. URL & resource naming
 - All routes live under `/api/v1` (global prefix + URI versioning). Controllers declare only the resource path.
-- Resources are **plural nouns** in **kebab-case**: `/projects`, `/repositories`, `/sync-status`.
-- Nest at most two levels under a parent: `/projects/:projectId/repositories/:repoId/commits`.
+- Resources are **plural nouns** in **kebab-case**: `/repos`, `/conversations`, `/sync-status`.
+- Repositories are addressed like on GitHub: `/repos/:owner/:name/...` (ADR 0014). Nest at most one level below that:
+  `/repos/:owner/:name/conversations/:conversationId`.
   Don't go deeper. If you need to, add a top-level resource with a filter.
 - No verbs in paths, **except** action sub-resources for things that aren't CRUD: `POST .../sync`, `POST .../assistant/ask`.
-- Path params are named `:projectId`, `:repoId`, `:conversationId`, `:userId` (not `:id` when nested), and validated with `ParseUUIDPipe`.
+- Path params are named `:owner`, `:name`, `:conversationId` (not `:id` when nested). `:owner`/`:name` are validated
+  against GitHub's allowed characters; our own ids (`:conversationId`) with `ParseUUIDPipe`.
 - Query params are camelCase: `?state=open&page=2&pageSize=20&sort=-createdAt`.
 
 ## 2. HTTP methods & status codes
@@ -37,8 +39,8 @@ Errors:
 |---|---|
 | 400 | Validation failed (`details` lists field errors) |
 | 401 | Missing, invalid or expired `access_token` cookie |
-| 403 | Authenticated member without the required role, or the CSRF check failed |
-| 404 | Not found **or not a member of the project** (never reveal existence) |
+| 403 | Authenticated, can see the repo, but lacks the required GitHub permission (e.g. `write` to start a sync), or the CSRF check failed |
+| 404 | Not found **or the user can't see the repo on GitHub** ("Repository not found or no access"; never reveal existence) |
 | 409 | Conflict / duplicate (Prisma `P2002`) |
 | 429 | Rate limited (include `Retry-After`) |
 | 502 | Upstream failure (GitHub or Gemini returned an error) |
@@ -47,15 +49,15 @@ Errors:
 Never return 200 with an error inside the body. Never return 500 on purpose: unexpected errors are caught by the global filter.
 
 ## 3. Request DTOs
-- One class per input: `CreateProjectDto`, `UpdateProjectDto` (`PartialType(CreateProjectDto)`), `ListCommitsQueryDto`.
+- One class per input: `ListReposQueryDto`, `AskQuestionDto`, `ListCommitsQueryDto` (`PartialType(...)` for updates).
 - Validate everything with `class-validator`: types, lengths (`@MaxLength`), enums (`@IsEnum`), formats. Cap string sizes.
 - Query DTOs use `@Type(() => Number)` for numbers and give defaults in the class.
 - Global `ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })` is already on. Don't bypass it.
-- Never accept `userId`, `role` or `projectId` from the body when they can come from the token or the path.
+- Never accept `userId`, `permission` or a repository id from the body when they can come from the token, the path or `request.repoAccess`.
 
 ## 4. Response DTOs
-- **Never return Prisma models or raw GitHub/Gemini payloads.** Define a response class (`ProjectResponseDto`)
-  and a mapper function (`toProjectResponse(entity)`) in the module's `mappers/` folder.
+- **Never return Prisma models or raw GitHub/Gemini payloads.** Define a response class (`RepoSummaryDto`)
+  and a mapper function (`toRepoSummary(payload)`) in the module's `mappers/` folder.
 - JSON fields are camelCase. Dates are ISO 8601 UTC strings. IDs are UUID strings.
 - Never include secrets: tokens, token hashes, encrypted fields, internal error messages.
 - Use `null` for "known to be empty". Omit optional fields only when that's documented.
@@ -72,7 +74,7 @@ Never return 200 with an error inside the body. Never return 500 on purpose: une
 - Throw Nest exceptions (`NotFoundException`, `ConflictException`, ...) or domain errors mapped in the global filter.
 - The global exception filter always returns:
   ```json
-  { "statusCode": 404, "error": "Not Found", "message": "Project not found", "details": null, "requestId": "..." }
+  { "statusCode": 404, "error": "Not Found", "message": "Repository not found or no access", "details": null, "requestId": "..." }
   ```
 - Prisma errors are mapped in one place: `P2002` → 409, `P2025` → 404.
 - GitHub errors are mapped by the GitHub client wrapper (see the `github-integration` skill).
@@ -84,13 +86,14 @@ Never return 200 with an error inside the body. Never return 500 on purpose: une
 - **Never return a token in a response body or URL.** Session tokens are set only through `AuthCookieService`.
 - **GET must never change state.** State-changing operations are POST/PATCH/PUT/DELETE, which the global `CsrfGuard` protects.
   Don't exempt a route from `CsrfGuard` without an ADR.
-- Project-scoped routes also need `ProjectRoleGuard` (see the `access-control-check` skill).
+- Repo-scoped routes use the caller's own GitHub token; from Step 5, routes that read stored repo data also need
+  `RepoAccessGuard` (see the `access-control-check` skill).
 - Expensive endpoints (AI, sync, GitHub proxies) get a `@Throttle()` override.
 - A request-ID middleware sets `x-request-id` (reuses the incoming header if present). Include it in logs and error bodies.
 - Async work (sync, summaries) goes to BullMQ. The endpoint returns 202 and never awaits the job.
 
 ## 8. Swagger (required on every endpoint)
-- Controller: `@ApiTags('projects')`, `@ApiCookieAuth('access_token')`.
+- Controller: `@ApiTags('repos')`, `@ApiCookieAuth('access_token')`.
 - Method: `@ApiOperation({ summary })`, a success decorator with `type` (`@ApiOkResponse`, `@ApiCreatedResponse`,
   `@ApiNoContentResponse`, `@ApiAcceptedResponse`), and the relevant error responses (`@ApiNotFoundResponse`, ...).
 - Paginated responses use a shared `ApiPaginatedResponse(Dto)` decorator.
@@ -98,20 +101,20 @@ Never return 200 with an error inside the body. Never return 500 on purpose: une
 ## 9. Tests (required)
 - Unit test for the service logic and the mapper.
 - e2e test (supertest) covering: success status + response shape, 400 on invalid input, 401 without token,
-  and the owner/member/non-member matrix for project routes.
+  and (from Step 5) the `RepoAccessGuard`/conversation-ownership checks. GitHub access itself is covered by live tests.
 
 ## 10. Afterwards
 - Run the `api-contract-sync` skill: frontend types, frontend `api.ts` function, Postman collection.
 - If this endpoint introduces a new pattern or breaks a rule above for a good reason, record it with the `adr` skill.
 
 ## Checklist (copy into your final message and tick each item)
-- [ ] Path follows naming rules, is under `/api/v1`, path params validated with `ParseUUIDPipe`
+- [ ] Path follows naming rules, is under `/api/v1`, path params validated
 - [ ] Correct method and success status (201 create / 204 delete / 202 async)
 - [ ] Request DTO with full validation; no identity fields taken from the body
 - [ ] Response DTO + mapper; no Prisma/GitHub objects or secrets leaked
 - [ ] Pagination/sorting/filtering use the shared DTOs, with limits
 - [ ] Errors use Nest exceptions and the standard shape; Prisma/GitHub errors mapped
-- [ ] Guards (JWT cookie, project role) and throttling where needed; state changes are not GETs (CSRF-protected)
+- [ ] Guards (JWT cookie, `RepoAccessGuard` from Step 5) and throttling where needed; state changes are not GETs (CSRF-protected)
 - [ ] No tokens in response bodies or URLs
 - [ ] Swagger decorators complete, including error responses
 - [ ] Unit + e2e tests written and passing

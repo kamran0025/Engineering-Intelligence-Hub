@@ -8,8 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 const HIGHLIGHTS = [
   {
     icon: FolderGit2,
-    title: 'Connect repositories',
-    text: 'Link your GitHub repositories to a project in a few clicks.',
+    title: 'Your repositories',
+    text: 'See every GitHub repository you own or collaborate on, in one place.',
   },
   {
     icon: Sparkles,
@@ -40,7 +40,7 @@ export function LoginView({ loginUrl, errorMessage, onLoginClick, footer }: Logi
         <CardHeader className="text-center">
           <CardTitle className="text-2xl">Engineering Intelligence Hub</CardTitle>
           <CardDescription>
-            Understand your projects faster: connect GitHub repositories, explore insights and ask an AI
+            Understand your repositories faster: explore GitHub insights and ask an AI
             assistant.
           </CardDescription>
         </CardHeader>

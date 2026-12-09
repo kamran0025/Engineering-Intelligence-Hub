@@ -37,11 +37,11 @@ Run the `architecture-review` skill on the full step's changes and fix the block
 ## 6. Commit
 Propose (don't run unless asked) a Conventional Commit:
 ```
-feat(projects): add project membership and RBAC guard
+feat(repos): list the user's own GitHub repositories
 
-- ProjectRoleGuard with OWNER/MEMBER roles; non-members get 404
-- e2e access matrix for all project routes
-- Projects dashboard page with create-project dialog
+- GithubHttp wrapper + GithubClientFactory (user's own token)
+- GET /repos with search, owner/collaborator filter and pagination
+- Repositories dashboard page with search, filter and pagination
 
 Refs: Step 3 (backend Iteration 2, frontend F2)
 ```

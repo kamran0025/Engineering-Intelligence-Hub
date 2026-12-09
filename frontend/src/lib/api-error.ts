@@ -1,5 +1,5 @@
 import type { AxiosError } from 'axios';
-import type { ErrorBody } from '@/types/api';
+import { type ErrorBody, GITHUB_REAUTH_REQUIRED } from '@/types/api';
 
 /** Every failed API call, normalized. `statusCode: 0` means the API never answered (network error or timeout). */
 export interface ApiError {
@@ -76,4 +76,10 @@ export function getErrorMessage(
     return (error as { message: string }).message;
   }
   return fallback;
+}
+
+/** True when the API says GitHub rejected the user's stored token: only logging in with GitHub again helps, not Retry. */
+export function isGithubReauthError(error: unknown): boolean {
+  if (!isApiError(error) || typeof error.details !== 'object' || error.details === null) return false;
+  return (error.details as { reason?: unknown }).reason === GITHUB_REAUTH_REQUIRED;
 }

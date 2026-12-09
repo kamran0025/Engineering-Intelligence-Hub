@@ -13,7 +13,7 @@ description: Use when adding or changing a frontend page, route, component that 
   loading/empty/error states.
 - Decide what state the feature has:
   - Data from the backend → **RTK Query endpoint** (never a slice).
-  - UI-only state shared across components or routes (selected repo, panel open) → **Redux slice**.
+  - UI-only state shared across components or routes (chat sidebar open, a remembered filter) → **Redux slice**.
   - State used by one component only (an input value, a dialog's open flag) → `useState`.
 
 ## 2. Folder layout
@@ -30,39 +30,37 @@ Shared: `src/app/` (store, typed hooks, base `api`), `src/lib/` (http, axios-bas
 
 ## 3. RTK Query endpoints (all server data)
 ```ts
-// src/features/projects/api.ts
+// src/features/repos/api.ts
 import { api } from '@/app/api';
-import type { Paginated, ProjectDto, CreateProjectRequest, ListProjectsParams } from '@/types/api';
+import type { Paginated, RepoSummaryDto, ListReposParams } from '@/types/api';
 
-export const projectsApi = api.injectEndpoints({
+export const reposApi = api.injectEndpoints({
   endpoints: (builder) => ({
-    getProjects: builder.query<Paginated<ProjectDto>, ListProjectsParams | void>({
-      query: (params) => ({ url: '/projects', params }),
+    getRepos: builder.query<Paginated<RepoSummaryDto>, ListReposParams>({
+      query: (params) => ({ url: '/repos', params }),
       providesTags: (result) => [
-        { type: 'Project', id: 'LIST' },
-        ...(result?.items.map((p) => ({ type: 'Project' as const, id: p.id })) ?? []),
+        { type: 'Repo', id: 'LIST' },
+        ...(result?.items.map((r) => ({ type: 'Repo' as const, id: r.fullName })) ?? []),
       ],
-    }),
-    getProject: builder.query<ProjectDto, string>({
-      query: (projectId) => ({ url: `/projects/${projectId}` }),
-      providesTags: (_r, _e, id) => [{ type: 'Project', id }],
-    }),
-    createProject: builder.mutation<ProjectDto, CreateProjectRequest>({
-      query: (body) => ({ url: '/projects', method: 'POST', data: body }),
-      invalidatesTags: [{ type: 'Project', id: 'LIST' }],
     }),
   }),
 });
 
-export const { useGetProjectsQuery, useGetProjectQuery, useCreateProjectMutation } = projectsApi;
+export const { useGetReposQuery } = reposApi;
+
+// src/features/repo-details/api.ts (Step 5): a mutation
+//   startSync: builder.mutation<SyncStartedDto, { owner: string; name: string }>({
+//     query: ({ owner, name }) => ({ url: `/repos/${owner}/${name}/sync`, method: 'POST' }),
+//     invalidatesTags: (_r, _e, { owner, name }) => [{ type: 'SyncStatus', id: `${owner}/${name}` }],
+//   }),
 ```
 Rules:
 - Always inject into the single `api` from `@/app/api`. Never call `createApi` again.
 - Explicit generic types on every endpoint (`builder.query<Result, Arg>`), using types from `src/types/api.ts`.
 - Request bodies go in `data` (axios), query strings in `params`. Never build query strings by hand.
 - Tags: lists use `{ type, id: 'LIST' }`, items use `{ type, id }`. Mutations invalidate exactly what they change
-  (e.g., adding a member → `Member` LIST for that project + `Project` id).
-- GitHub-backed insights: `keepUnusedDataFor: 60`. Tag them `RepoInsight` with id `repoId`, and invalidate after a sync completes.
+  (e.g., starting a sync → `SyncStatus` for that repo; deleting a conversation → `Conversation` LIST).
+- GitHub-backed insights: `keepUnusedDataFor: 60`. Tag them `RepoInsight` with id `owner/name`, and invalidate after a sync completes.
 - **No polling or live updates in Phase 1.** Data refreshes on page load, through tag invalidation after mutations, and via
   a visible "Refresh" button that calls `refetch()`. Socket.IO comes in Phase 2.
 - Use `transformResponse` only for light reshaping. Heavy derivation goes in memoized selectors or the component.
@@ -70,22 +68,23 @@ Rules:
 
 ## 4. Redux slices (client-only state)
 ```ts
-// src/features/project-details/project-details.slice.ts
+// src/features/chat/chat.slice.ts
 const slice = createSlice({
-  name: 'projectDetails',
-  initialState: { selectedRepoByProject: {} as Record<string, string> },
+  name: 'chat',
+  initialState: { sidebarOpenByRepo: {} as Record<string, boolean> },
   reducers: {
-    repoSelected(state, action: PayloadAction<{ projectId: string; repoId: string }>) {
-      state.selectedRepoByProject[action.payload.projectId] = action.payload.repoId;
+    sidebarToggled(state, action: PayloadAction<{ repo: string }>) {
+      const { repo } = action.payload;
+      state.sidebarOpenByRepo[repo] = !(state.sidebarOpenByRepo[repo] ?? true);
     },
   },
 });
-export const { repoSelected } = slice.actions;
-export const selectSelectedRepo = (state: RootState, projectId: string) =>
-  state.projectDetails.selectedRepoByProject[projectId];
+export const { sidebarToggled } = slice.actions;
+export const selectSidebarOpen = (state: RootState, repo: string) =>
+  state.chat.sidebarOpenByRepo[repo] ?? true;
 export default slice.reducer;
 ```
-- Register the reducer in `src/app/store.ts`. Action names are past-tense events (`repoSelected`, `sessionEnded`).
+- Register the reducer in `src/app/store.ts`. Action names are past-tense events (`sidebarToggled`, `sessionEnded`).
 - No API calls, side effects or non-serializable values (Dates, class instances, functions) in state.
 - Selectors live in the slice file. Derived data uses `createSelector`.
 - Use `useAppSelector` / `useAppDispatch` from `@/app/hooks`, never the untyped hooks.
@@ -101,9 +100,10 @@ export default slice.reducer;
 ## 6. UI rules
 - Every data view handles **loading** (`isLoading` → skeleton), **empty**, and **error** (`error` → message + `refetch` button),
   using the shared components in `src/components/states/`. Show a subtle indicator when `isFetching` on refresh.
-- A 404 `ApiError` on project routes renders the shared "Project not found or you don't have access" view.
-- Owner-only controls render only when `myRole === 'OWNER'`.
-- Mutations: `const [createProject, { isLoading }] = useCreateProjectMutation()`, then `await createProject(body).unwrap()`
+- A 404 `ApiError` on repository routes renders the shared "Repository not found or you don't have access on GitHub" view.
+- Controls that need write access on GitHub (Sync now, from Step 5) render only when the repo's `permission` is
+  `write`, `maintain` or `admin`.
+- Mutations: `const [startSync, { isLoading }] = useStartSyncMutation()`, then `await startSync({ owner, name }).unwrap()`
   in a try/catch, with a success toast and the `ApiError.message` in the error toast. Map `details` to form field errors.
 - Forms: react-hook-form + zod schema mirroring the backend DTO's validation (same max lengths/enums).
 - Use shadcn/ui components and Tailwind tokens. No inline style objects, and no new UI libraries without an ADR.

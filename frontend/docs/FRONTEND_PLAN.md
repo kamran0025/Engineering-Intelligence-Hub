@@ -8,21 +8,22 @@ The endpoints listed per page are the contract between the apps.
 
 ## Pages
 
-| #   | Page               | Route                                                   | Backend endpoints                                                      |
-| --- | ------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 1   | Login              | `/login` (+ `/auth/callback`)                           | `GET /auth/github` (browser redirect), `GET /me`, `POST /auth/refresh` |
-| 2   | Projects Dashboard | `/projects`                                             | `GET /projects`, `POST /projects`                                      |
-| 3   | Project Details    | `/projects/:projectId`                                  | `GET /projects/:id`, members, repositories, repository insights, sync  |
-| 4   | AI Chat            | `/projects/:projectId/chat` (+ `/chat/:conversationId`) | `POST .../assistant/ask`, conversations                                |
-| 5   | Profile & Settings | `/settings`                                             | `GET /me`, `GET /me/github-status`, `POST /auth/logout`                |
+| #   | Page                    | Route                                                     | Backend endpoints                                                       |
+| --- | ----------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 1   | Login                   | `/login` (+ `/auth/callback`)                             | `GET /auth/github` (browser redirect), `GET /me`, `POST /auth/refresh`  |
+| 2   | Repositories dashboard  | `/repos`                                                  | `GET /repos`                                                            |
+| 3   | Repository details      | `/repos/:owner/:name`                                     | `GET /repos/:owner/:name` + its insight, sync and summary endpoints     |
+| 4   | AI Chat (on the repo)   | `/repos/:owner/:name/chat` (+ `/chat/:conversationId`)    | `POST .../assistant/ask`, `.../conversations`                           |
+| 5   | Profile & Settings      | `/settings`                                               | `GET /me`, `GET /me/github-status`, `POST /auth/logout`                 |
 
-`/` redirects to `/projects` when logged in, otherwise to `/login`. Add a 404 page for unknown routes.
+`/` redirects to `/repos` when logged in, otherwise to `/login`. Add a 404 page for unknown routes.
+There are no hub projects, members or roles: GitHub decides which repositories a user can see (ADR 0014).
 
 ## App shell (all pages except Login)
 
-- Top bar: app name, project switcher (once inside a project), user avatar menu (Settings, Log out).
-- Inside a project: tabs or sub-nav for **Overview** (Project Details) and **AI Chat**.
-- Global toast notifications for mutations (repo connected, sync started, member added, errors).
+- Top bar: app name, **Repositories** link, user avatar menu (Settings, Log out).
+- Inside a repository: header with `owner/name` and tabs or sub-nav for **Overview** (Repository details) and **AI Chat**.
+- Global toast notifications for mutations (sync started, conversation deleted, errors).
 
 ---
 
@@ -40,7 +41,7 @@ stopped), and `npm run lint`, `npm run typecheck`, `npm run test` and `npm run b
 
 ---
 
-## F1 — Login, auth handling, Settings (Step 2, with backend Iteration 1)
+## F1 — Login, auth handling, Settings (Step 2, with backend Iteration 1) ✅
 
 **Setup this iteration introduces** (`frontend/CLAUDE.md`): Tailwind + shadcn/ui, React Router (`createBrowserRouter`,
 app shell, 404 page), Redux Toolkit store + typed hooks + the single `createApi` with the axios base query, `ApiError`
@@ -49,14 +50,14 @@ moves into an RTK Query endpoint.
 
 **Login (`/login`)**
 
-- Short application introduction: what the hub does, with 3 feature highlights (connect repos, explore insights, ask the AI).
+- Short application introduction: what the hub does, with 3 feature highlights (see your GitHub repos, explore insights, ask the AI).
 - "Continue with GitHub" button → `${VITE_API_URL}/auth/github`.
 - If `?error=` is present, show a friendly message (access denied, state mismatch, server error).
-- If already logged in, redirect to `/projects`.
+- If already logged in, redirect to `/repos`.
 
 **Auth callback (`/auth/callback`)**
 
-- Spinner while `GET /me` loads (the cookies were set by the backend's redirect) → redirect to `/projects` (or the originally requested page,
+- Spinner while `GET /me` loads (the cookies were set by the backend's redirect) → redirect to `/repos` (or the originally requested page,
   saved before the redirect to GitHub). On failure → `/login?error=callback_failed`.
 
 **Auth infrastructure**
@@ -83,72 +84,84 @@ moves into an RTK Query endpoint.
 
 ---
 
-## F2 — Projects Dashboard (Step 3, with backend Iteration 2)
+## F2 — Repositories dashboard (Step 3, with backend Iteration 2) — built, waiting for the user's check
 
-**`/projects`**
+The first version of this step (projects with members and roles) was replaced per ADR 0014.
 
-- Grid or list of project cards: name, description, my role badge (Owner/Member), member count, and per repository:
-  `owner/name`, a **connection/sync status** badge (Not connected · Queued · Syncing · Ready · Failed) and
-  **last sync time** ("5 minutes ago").
-- Search box (client-side filter by name).
-- "New project" button → dialog (name, description) → `POST /projects` → navigate to the new project.
-- Empty state: "You're not assigned to any projects yet", with a create-project call to action.
+**`/repos`** — the default landing page after login; the top bar's "Repositories" link
+
+- Lists the user's own GitHub repositories (owned and collaborator) from `GET /repos?q=&type=&page=&pageSize=`
+  (`useGetReposQuery`, `Repo` tag).
+- **Search box** (debounced, sent as `q`) and a **type filter**: All / Owner / Collaborator (sent as `type`).
+- Repo cards: `owner/name`, **Private** badge, description, language, stars, forks, an **Owner** / **Collaborator** badge
+  (`myAccess`), last push ("pushed 3 days ago") and an "Open on GitHub" link. The repository detail page comes in Step 4.
+- **Prev / Next** pagination (`page`, `total`).
+- States: loading skeletons, empty ("You don't have any repositories on GitHub yet"), no match for the search/filter,
+  and error with a **Retry** button (e.g. backend stopped, 429 rate limit, 502 "GitHub is unavailable"). When GitHub rejects
+  the stored token (502 with `details.reason: "github_reauth_required"`), a **"Log in with GitHub again"** screen
+  replaces the Retry error.
 
 **Done when**
 
-- [ ] Only the user's projects appear; creating one updates the list without a reload.
-- [ ] Loading skeletons, empty state and error state all render.
+- [ ] Accounts A and B each see only their own repos (owned and collaborator), including private ones.
+- [ ] Search and the Owner / Collaborator filter work; pagination moves between pages.
+- [ ] With the backend stopped, `/repos` shows the error state with Retry.
 
 ---
 
-## F3 — Project Details (Steps 4 and 5, with backend Iterations 3 and 4)
+## F3 — Repository details (Steps 4 and 5, with backend Iterations 3 and 4)
 
-**`/projects/:projectId`** has a header (project name, description, my role, repo switcher when there are several repos,
-**Sync now** button for owners, sync status badge, and a **Refresh** button that refetches the page's data) and these sections:
+**`/repos/:owner/:name`** has a header (`owner/name`, private badge, description, "Open on GitHub" link, my permission,
+**Sync now** button for users with `write` permission or higher (Step 5), sync status badge, and a **Refresh** button that
+refetches the page's data) and these sections:
 
-| Section           | Content                                                                                             | Endpoint                  |
-| ----------------- | --------------------------------------------------------------------------------------------------- | ------------------------- |
-| Summary           | AI-generated project summary (or "Summary appears after the first sync")                            | `overview`                |
-| GitHub statistics | stars, forks, watchers, open issues, open PRs, default branch, created / last push, license, topics | `overview`                |
-| Technology stack  | language breakdown chart (Recharts) + detected frameworks                                           | `languages`, `tech-stack` |
-| Libraries         | dependencies and devDependencies tables, searchable                                                 | `tech-stack`              |
-| Project structure | collapsible file tree, each node linking to GitHub                                                  | `structure`               |
-| Recent commits    | paginated list: message, author avatar, relative time, link                                         | `commits`                 |
-| Pull requests     | open/closed/merged filter: title, author, **reviewers** with review state, dates, link              | `pulls`                   |
-| Contributors      | avatars + contribution counts, sorted                                                               | `contributors`            |
-| Collaborators     | GitHub collaborators with permission level, or "Not available (requires push access)"               | `collaborators`           |
-| Project members   | people with access in this app + roles. Owners can add (by GitHub username), change role, remove    | `/projects/:id/members`   |
-| Recent activity   | timeline feed: pushes, PRs opened/merged, reviews, issues, releases                                 | `activity`                |
+| Section            | Content                                                                                             | Endpoint                  | Step |
+| ------------------ | --------------------------------------------------------------------------------------------------- | ------------------------- | ---- |
+| GitHub statistics  | stars, forks, watchers, open issues, default branch, created / last push, license, topics           | `GET /repos/:owner/:name` | 4    |
+| Recent commits     | paginated list: message, author avatar, relative time, link                                         | `commits`                 | 4    |
+| Pull requests      | open/closed/all filter: title, author, **reviewers** with review state, dates, link                 | `pulls`                   | 4    |
+| Issues             | open/closed/all filter: title, author, labels, comments, dates, link                                | `issues`                  | 4    |
+| Contributors       | avatars + contribution counts, sorted                                                               | `contributors`            | 4    |
+| Collaborators      | GitHub collaborators with permission level, or "Not available (requires push access)"               | `collaborators`           | 4    |
+| Languages          | language breakdown chart (Recharts)                                                                 | `languages`               | 4    |
+| Recent activity    | timeline feed: pushes, PRs opened/merged, reviews, issues, releases                                 | `activity`                | 4    |
+| Summary            | AI-generated repository summary (or "Summary appears after the first sync")                         | `summary`                 | 5    |
+| Technology stack   | detected frameworks next to the language chart                                                      | `tech-stack`              | 5    |
+| Libraries          | dependencies and devDependencies tables, searchable                                                 | `tech-stack`              | 5    |
+| Structure          | collapsible file tree, each node linking to GitHub                                                  | `structure`               | 5    |
 
-Layout: a summary + stats row at the top, then tabs: **Overview** (summary, stats, tech stack, activity),
-**Code** (structure, libraries), **Commits & PRs**, **People** (contributors, collaborators, members).
+Layout: a summary + stats row at the top, then tabs: **Overview** (summary, stats, languages/tech stack, activity),
+**Code** (structure, libraries), **Commits & PRs** (commits, pull requests, issues), **People** (contributors, collaborators).
 Each section loads independently, so one failing GitHub call doesn't blank the whole page.
+A 404 from `GET /repos/:owner/:name` shows the "Repository not found or you don't have access on GitHub" page.
 
-**Owner-only actions**
+**Part 1 (Step 4):** the GitHub sections (statistics, commits, PRs, issues, contributors, collaborators, languages, activity),
+all live from GitHub with the user's own token. Repo cards on `/repos` now link here.
 
-- "Connect repository" dialog (`owner/name` or URL) when the project has no repos, plus an "Add repository" button.
-- Sync now → `useTriggerSyncMutation` (`POST .../sync`) → the status badge shows QUEUED. No automatic polling in Phase 1:
-  the user refreshes the page (or clicks Refresh) to see the current stage and progress (`Fetching files 40/120`) from
-  `GET .../sync-status`. When the status is READY, the summary, tech stack and structure show the new data.
-  On FAILED, show the error and a Retry button. (Live progress arrives with Socket.IO in Phase 2.)
-- The selected repo (repo switcher) is stored in the `projectDetails` slice, so it survives navigating to the chat and back.
-- Disconnect repository (confirm dialog).
+**Part 2 (Step 5): sync**
+
+- Sync now (shown only when `permission` is `write`, `maintain` or `admin`) → `useStartSyncMutation` (`POST .../sync`)
+  → the status badge shows QUEUED. No automatic polling in Phase 1: the user refreshes the page (or clicks Refresh) to see
+  the current stage and progress (`Fetching files 40/120`) from `GET .../sync-status`. When the status is READY, the summary,
+  tech stack and structure show the new data. On FAILED, show the error and a Retry button.
+  (Live progress arrives with Socket.IO in Phase 2.)
+- Never synced: the Summary section and the Code tab show "Not synced yet" (with Sync now for users who can sync).
 
 **Done when**
 
-- [ ] Every section shows real data for a connected repo, with independent loading and error states.
-- [ ] Members see everything but no owner-only buttons.
-- [ ] After Sync now, refreshing shows the current stage/progress; once READY, the summary, tech stack and structure show real data.
-- [ ] A non-member visiting the URL sees the "not found or no access" page.
+- [ ] Part 1: every GitHub section shows real data for a real repo, with independent loading and error states.
+- [ ] Part 1: opening a repo you can't access on GitHub shows the "not found or no access" page.
+- [ ] Part 2: after Sync now, refreshing shows the current stage/progress; once READY, the summary, tech stack and structure show real data.
+- [ ] Part 2: a user with only read access sees the synced data but no Sync now button (and the backend refuses with 403).
 
 ---
 
-## F4 — AI Chat (Step 6, with backend Iteration 5)
+## F4 — AI Chat on the repository page (Step 6, with backend Iteration 5)
 
-**`/projects/:projectId/chat` and `/projects/:projectId/chat/:conversationId`**
+**`/repos/:owner/:name/chat` and `/repos/:owner/:name/chat/:conversationId`** (the **AI Chat** tab of the repository page)
 
-- **Left sidebar:** conversation history (title + relative time), "New chat" button, and delete (with confirm).
-- **Main panel:** `useChat` from `@ai-sdk/react`, pointed at `POST ${VITE_API_URL}/projects/:projectId/assistant/ask`
+- **Left sidebar:** the user's own conversations for this repo (title + relative time), "New chat" button, and delete (with confirm).
+- **Main panel:** `useChat` from `@ai-sdk/react`, pointed at `POST ${VITE_API_URL}/repos/:owner/:name/assistant/ask`
   through `src/features/chat/chat-transport.ts`: the AI SDK's fetch-based transport (the one allowed exception to axios,
   because it needs a streamed response body). It sends `credentials: 'include'`, the `X-Requested-With` header and
   `conversationId` in the request body. If the stream returns 401, refresh through `http` (`POST /auth/refresh`) once, then retry.
@@ -159,16 +172,16 @@ Each section loads independently, so one failing GitHub call doesn't blank the w
     title or file path (with line range for code), linking to GitHub. Inline `[1]`, `[2]` citations jump to the matching source.
   - Stop-generation button while streaming, and retry on error.
 - **Empty state:** suggested starter questions, each a clickable chip:
-  "Give me an architecture overview", "What are the main API endpoints?", "Which libraries does this project depend on?",
-  "What changed in the last 10 commits?", "Summarize the open pull requests", "How do I run this project locally?"
-- If the repo isn't synced yet (no READY repos), show a banner and disable the input, with a link to Project Details.
-- After the first answer in a new chat, update the URL to `/chat/:conversationId` and refresh the sidebar.
+  "Give me an architecture overview", "What are the main API endpoints?", "Which libraries does this repository depend on?",
+  "What changed in the last 10 commits?", "Summarize the open pull requests", "How do I run this locally?"
+- If the repo isn't synced yet (not READY), show a banner and disable the input, with a link to the Overview tab.
+- After the first answer in a new chat, update the URL to `.../chat/:conversationId` and refresh the sidebar.
 
 **Done when**
 
 - [ ] Streaming works end to end, with sources rendered and linking to GitHub.
 - [ ] Reloading a conversation URL restores its full history (with sources).
-- [ ] Conversations from other users never appear (checked at the STOP with accounts A and B).
+- [ ] Conversations from other users never appear, and B can't chat about a repo B can't access on GitHub (checked at the STOP with accounts A and B).
 - [ ] An unanswerable question shows the assistant's "couldn't find this" reply cleanly.
 
 ---

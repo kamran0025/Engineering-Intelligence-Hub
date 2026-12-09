@@ -1,10 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AppConfigService } from '../config/app-config.service.js';
-import { classifyGithubResponse, GithubError } from './github-errors.js';
-
-const GITHUB_WEB = 'https://github.com';
-const GITHUB_API = 'https://api.github.com';
-const TIMEOUT_MS = 10_000;
+import { GithubError } from './github-errors.js';
+import { GITHUB_WEB, GithubHttp } from './github-http.js';
 
 /** The GitHub profile fields the app keeps. */
 export interface GithubProfile {
@@ -52,13 +49,16 @@ export function parseScopes(header: string | null | undefined): string[] {
 
 /**
  * The GitHub OAuth flow and the logged-in user's own profile calls (Step 2).
- * Repository data arrives in Step 4 through `GithubClientFactory` (github-integration skill). Never logs tokens.
+ * Repository data goes through `GithubClientFactory` (github-integration skill). Never logs tokens.
  */
 @Injectable()
 export class GithubAuthClient {
   private readonly logger = new Logger(GithubAuthClient.name);
 
-  constructor(private readonly config: AppConfigService) {}
+  constructor(
+    private readonly config: AppConfigService,
+    private readonly http: GithubHttp,
+  ) {}
 
   /** Where the browser goes to approve the app. */
   authorizeUrl(state: string): string {
@@ -74,7 +74,7 @@ export class GithubAuthClient {
 
   /** Exchanges the callback `code` for a user access token. */
   async exchangeCode(code: string): Promise<{ accessToken: string; scopes: string[] }> {
-    const res = await this.send(`${GITHUB_WEB}/login/oauth/access_token`, {
+    const res = await this.http.send(`${GITHUB_WEB}/login/oauth/access_token`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -97,9 +97,8 @@ export class GithubAuthClient {
 
   /** `GET /user` with the token: the profile, granted scopes and remaining rate limit. */
   async checkToken(token: string): Promise<GithubTokenCheck> {
-    const res = await this.api('/user', token);
-    const user = (await res.json()) as GithubUserPayload;
-    const remaining = res.headers.get('x-ratelimit-remaining');
+    const { data: user, headers } = await this.http.get<GithubUserPayload>('/user', token);
+    const remaining = headers.get('x-ratelimit-remaining');
     return {
       profile: {
         githubId: user.id,
@@ -108,47 +107,14 @@ export class GithubAuthClient {
         email: user.email,
         avatarUrl: user.avatar_url,
       },
-      scopes: parseScopes(res.headers.get('x-oauth-scopes')),
+      scopes: parseScopes(headers.get('x-oauth-scopes')),
       rateLimitRemaining: remaining === null ? null : Number(remaining),
     };
   }
 
   /** The primary verified email (needs `user:email`), or null when there isn't one. */
   async getPrimaryEmail(token: string): Promise<string | null> {
-    const res = await this.api('/user/emails', token);
-    const emails = (await res.json()) as GithubEmailPayload[];
+    const { data: emails } = await this.http.get<GithubEmailPayload[]>('/user/emails', token);
     return emails.find((e) => e.primary && e.verified)?.email ?? null;
-  }
-
-  private async api(path: string, token: string): Promise<Response> {
-    const res = await this.send(`${GITHUB_API}${path}`, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${token}`,
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-    });
-    const remaining = Number(res.headers.get('x-ratelimit-remaining'));
-    if (Number.isFinite(remaining) && remaining < 100)
-      this.logger.warn(`GitHub rate limit low: ${remaining} left`);
-    return res;
-  }
-
-  /** One fetch with a timeout, retried once on a 5xx or network error. Non-2xx answers become a GithubError. */
-  private async send(url: string, init: RequestInit, attempt = 1): Promise<Response> {
-    let res: Response;
-    try {
-      res = await fetch(url, {
-        ...init,
-        headers: { 'User-Agent': 'engineering-intelligence-hub', ...init.headers },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-    } catch {
-      if (attempt === 1) return this.send(url, init, 2);
-      throw classifyGithubResponse(0, new Headers());
-    }
-    if (res.ok) return res;
-    if (res.status >= 500 && attempt === 1) return this.send(url, init, 2);
-    throw classifyGithubResponse(res.status, res.headers);
   }
 }

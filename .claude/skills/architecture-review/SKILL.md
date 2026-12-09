@@ -22,9 +22,9 @@ Include untracked new files (`git status` lists them; read them).
 | Changed files | Check against |
 |---|---|
 | `backend/src/**/*.controller.ts`, DTOs | `api-design` checklist, `backend-feature` layering |
-| Anything project-scoped (routes, services, SQL) | `access-control-check` |
+| Anything repo-scoped (routes, services, SQL, GitHub calls) | `access-control-check` |
 | `schema.prisma`, `migrations/` | `prisma-change` |
-| `backend/src/github/**` or Octokit usage anywhere | `github-integration` |
+| `backend/src/github/**` or any GitHub API call anywhere | `github-integration` |
 | `backend/src/ingestion/**`, `backend/src/ai/**` | `rag-change` |
 | `frontend/src/**` | `frontend-feature` (Redux Toolkit/RTK Query structure, axios-only HTTP, loading/empty/error states) |
 | Backend response/request shape changed | `api-contract-sync`: are frontend types/api/Postman updated? |
@@ -42,9 +42,9 @@ Include untracked new files (`git status` lists them; read them).
 - `http` imported in a component or slice (only `axios-base-query.ts`, the auth thunk and `http.ts` itself)
 - `process.env` outside `backend/src/config/`
 - `$queryRawUnsafe`, or string-built SQL
-- Prisma calls in a controller; Octokit created outside `src/github/`
+- Prisma calls in a controller; GitHub API called (`fetch` to `api.github.com`) outside `src/github/`
 - A controller returning a Prisma result without a mapper
-- Missing `@UseGuards` on a route with `:projectId`
+- A route reading stored repo data without `RepoAccessGuard` (from Step 5), or a GitHub call that doesn't use the requesting user's own token
 - `any`, `@ts-ignore`, `eslint-disable` without a justification comment
 - `console.log` in backend code (use `Logger`)
 - Secrets or tokens in logs or tests

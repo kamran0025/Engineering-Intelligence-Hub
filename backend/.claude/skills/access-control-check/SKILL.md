@@ -1,41 +1,52 @@
 ---
 name: access-control-check
-description: Use when adding or changing any backend route, service method or SQL query that touches project-scoped data (projects, members, repositories, document chunks, conversations, messages).
+description: Use when adding or changing any backend route, service method or SQL query that touches repo-scoped data (GitHub repositories read with a user's token, stored Repository rows, document chunks, conversations, messages).
 ---
 
 # Access control check
 
-Project-level access control is a core MVP feature. A single missed check leaks another team's data. Verify every item.
+GitHub decides who can see a repository (ADR 0014). The hub has no projects, members or roles of its own, so the only ways
+to leak data are: calling GitHub with the wrong token, reading stored repo data without asking GitHub first, or letting
+one user see another user's conversations. A single missed check leaks a private repo. Verify every item.
 
-## Roles
-| Action | OWNER | MEMBER | Non-member |
+## Who can do what
+| Action | Can see the repo on GitHub | `write`+ on GitHub | Can't see it on GitHub |
 |---|---|---|---|
-| View project, repos, insights, sync status | ✅ | ✅ | 404 |
-| Ask the assistant; manage **own** conversations | ✅ | ✅ | 404 |
-| Update/delete project, manage members | ✅ | 403 | 404 |
-| Connect/disconnect repos, trigger sync | ✅ | 403 | 404 |
+| List own repos (`GET /repos`) | only the user's own (owned, collaborator) | — | never listed |
+| View repo insights (Step 4, live) | ✅ | ✅ | 404 |
+| View sync status, summary, tech stack, structure (Step 5) | ✅ | ✅ | 404 |
+| Start a sync (Step 5) | 403 | ✅ | 404 |
+| Ask the assistant; manage **own** conversations (Step 6) | ✅ | ✅ | 404 |
+| See another user's conversations | 404 | 404 | 404 |
 
 ## Checks
-1. **Controller:** `@UseGuards(JwtAuthGuard, ProjectRoleGuard)` on every route containing `:projectId`.
-   Owner-only routes add `@ProjectRole(ProjectRole.OWNER)`.
-2. **Child resources:** when a route has `:repoId` or `:conversationId`, the service verifies that the child belongs to
-   `:projectId` (`where: { id: repoId, projectId }`). Otherwise, 404. Don't trust the URL pairing.
-3. **Services:** every Prisma query on project data includes `projectId` in `where`. Conversations and messages also include `userId`.
-4. **Raw SQL (vector search):** `WHERE "projectId" = ${projectId}` is **inside** the query, using tagged-template parameters.
-   Never filter results in JS afterwards, and never build SQL with string concatenation.
-5. **Lists:** `GET /projects` joins through `ProjectMember` for the current user.
-6. **Workers:** jobs carry `repositoryId`/`projectId`. Processors only write rows for that project.
-7. **GitHub calls:** use the token of the user who connected the repo, only for that repo.
-8. **Responses:** no data from other projects or other users' conversations, including inside AI answers or sources.
+1. **Token:** every GitHub call goes through `GithubClientFactory.forUser(request.user.id)`: the **requesting user's own**
+   token, never another user's or a shared one. The only exception is the sync job, which uses the token of the user who
+   started it (`userId` in the job data).
+2. **404 for no access:** a GitHub 404 (or 403 that isn't a rate limit) on a repo call → our **404** "Repository not found
+   or no access". Same answer for "doesn't exist" and "no access".
+3. **Step 4 (live data, nothing stored):** no guard needed. GitHub's answer to each call is the check, as long as item 1 holds.
+4. **From Step 5, stored data:** every route under `/repos/:owner/:name` that reads `Repository`, `DocumentChunk`,
+   `Conversation` or `Message` rows has `@UseGuards(RepoAccessGuard)` (`JwtAuthGuard` is global and runs first).
+   The guard calls GitHub `GET /repos/{owner}/{name}` with the caller's token (cached in Redis ~5 min per user + repo) and
+   attaches `request.repoAccess = { githubId, owner, name, permission }`.
+   Routes that change repo data (start a sync) add `@RequireRepoPermission('write')` → 403 below `write`.
+5. **Look up by `githubId`:** services find the `Repository` row by `request.repoAccess.githubId`, never by the URL's
+   `:owner/:name` alone, and every query on chunks/conversations includes `repositoryId` in `where`.
+6. **Conversations:** every query on conversations and messages also includes `userId`. Someone else's conversation → 404.
+7. **Raw SQL (vector search):** `WHERE "repositoryId" = ${repositoryId}` is **inside** the query, using tagged-template
+   parameters. Never filter results in JS afterwards, and never build SQL with string concatenation.
+8. **Workers:** jobs carry `repositoryId` and the starting `userId`. Processors only write rows for that repository.
+9. **Responses:** no data from other repositories or other users' conversations, including inside AI answers or sources.
+   Never return a token.
 
-## Required e2e tests
-For each new or changed route, in `backend/test/` (on the test database; the tests create their own users and projects):
-- owner → expected success
-- member → success, or 403 on owner-only routes
-- authenticated non-member → **404**
-- no token → 401
-- For retrieval/chat: a **live test** (`npm run test:live`) syncs content into two projects with real Gemini embeddings and asserts
-  project A's answer sources never include project B's chunks.
-- The user also checks the matrix at the STOP with GitHub accounts A and B.
+## Required tests
+For each new or changed route (no mocks: root `CLAUDE.md` → "Testing policy"):
+- e2e (`backend/test/`, test database): no session → 401; invalid params → 400; state-changing route without the CSRF
+  header → 403; another user's conversation → 404 (the tests create their own users and rows through the real services).
+- **Live tests** (`npm run test:live`, `GITHUB_TEST_TOKEN`): a repo the token can't see → 404; the `permission` the guard
+  reads for an owned repo; for retrieval/chat, content synced from two repositories with real Gemini embeddings, asserting
+  that answers about repo X never cite repo Y's chunks.
+- The user also checks access at the STOP with GitHub accounts A and B.
 
-Report the matrix results in your final message.
+Report the results in your final message.

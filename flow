@@ -1,0 +1,15 @@
+Github Login 
+
+Browser                     Backend :3000                         GitHub
+  │ click link ───────────▶ GET /auth/github
+  │ ◀── 302 + oauth_state cookie
+  │ ───────────────────────────────────────────────────────────▶ authorize page
+  │ ◀──────────────────────────────── 302 ?code&state&iss ───────
+  │ ───────────────────────▶ GET /auth/github/callback
+  │                           check state / iss
+  │                           exchange code ────────────────────▶ token, profile, email
+  │                           upsert User (token encrypted)
+  │                           issue JWT + refresh (hash stored)
+  │ ◀── 302 /auth/callback + access_token & refresh_token cookies
+  │ (React) GET /me (cookie) ▶ JwtStrategy → profile JSON
+  │ → /settings

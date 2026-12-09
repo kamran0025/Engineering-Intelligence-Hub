@@ -1,12 +1,14 @@
 # Engineering Intelligence Hub — Backend
 
 ## What this project is
-A POC "Engineering Intelligence Hub" that helps developers understand existing projects.
+A POC "Engineering Intelligence Hub" that helps developers understand their existing GitHub repositories.
 Phase 1 (MVP) scope:
 1. **GitHub login** — developers sign in with GitHub OAuth 2.0.
-2. **GitHub integration** — connect a repository to a project and fetch its info (metadata, docs, PRs, issues).
-3. **AI project assistant** — RAG-based Q&A over project documentation + GitHub data, with source citations.
-4. **Access control** — users can only access projects they are members of (project-level RBAC).
+2. **GitHub integration** — list the user's own repositories (owned and collaborator) and fetch their info
+   (metadata, docs, commits, PRs, issues, people).
+3. **AI repository assistant** — RAG-based Q&A over a repository's documentation + GitHub data, with source citations.
+4. **Access control** — GitHub decides: every repository call uses the requesting user's own token, and a repo the user
+   can't see on GitHub is a 404 in the hub (ADR 0014). No hub projects, members or roles.
 
 Out of scope for Phase 1 (do NOT build yet): Jira, onboarding/handover doc generation,
 Socket.IO real-time, file uploads (Cloudinary/S3), full AST code indexing, Docker.
@@ -30,15 +32,15 @@ The backend API is the frontend's only data source. Never let the frontend call 
 | Database | PostgreSQL (Step 2) + `pgvector` extension (Step 5) |
 | ORM | Prisma 7 (`prisma-client` generator → `src/generated/prisma`, `prisma.config.ts`, `@prisma/adapter-pg`) |
 | Auth | GitHub OAuth 2.0 (OAuth App) → own session as **httpOnly cookies** (JWT access cookie + rotating refresh cookie) |
-| Authorization | Custom RBAC: `ProjectRoleGuard` + `@ProjectRole()` decorator |
+| Authorization | GitHub decides repository access (user's own token, ADR 0014); `RepoAccessGuard` + `@RequireRepoPermission()` on routes reading stored repo data (from Step 5) |
 | AI SDK | Vercel AI SDK (`ai`, `@ai-sdk/google`) |
 | Chat model | Gemini (model ID from env `CHAT_MODEL`) |
 | Embeddings | `gemini-embedding-001`, **768 dimensions** (env `EMBEDDING_MODEL`, `EMBEDDING_DIMS`) |
 | Vector search | pgvector, HNSW index, cosine distance |
 | Background jobs | BullMQ + Redis (Step 5) |
-| GitHub API | Octokit (`@octokit/rest`) — GitHub REST API |
+| GitHub API | Small `fetch`-based wrapper in `src/github/` (`GithubHttp`: timeout, one retry, rate-limit logging, error classification; `GithubClientFactory.forUser()`), no Octokit |
 | API docs / testing | Swagger (`@nestjs/swagger`) at `/docs`, **Vitest** (the NestJS 12 default: pure-logic unit tests, e2e on a test DB, opt-in live tests), Postman collection |
-| Security | `helmet`, `@nestjs/throttler`, `cookie-parser`, AES-256-GCM for stored tokens |
+| Security | `helmet`, `@nestjs/throttler` (Step 4), `cookie-parser`, AES-256-GCM for stored tokens |
 | Config | `@nestjs/config` with zod validation — app must fail fast on missing env vars |
 
 ## Local environment (no Docker)
@@ -89,14 +91,14 @@ src/
   common/        guards, decorators, filters, interceptors, crypto util
   auth/          GitHub OAuth flow, cookie JWT strategy, JwtAuthGuard, CsrfGuard, refresh/logout
   users/         /me
-  projects/      project CRUD, members, ProjectRoleGuard
-  github/        Octokit factory (per-user token), repo/PR/issue/content fetchers
+  github/        GithubHttp (fetch wrapper) + GithubClientFactory (per-user token), repo/PR/issue/content fetchers
+  repos/         GET /repos (Step 3), repo insights (Step 4), RepoAccessGuard + Repository data (Step 5)
   ingestion/     BullMQ queue producer + processor: fetch → chunk → embed → store
   ai/            EmbeddingService, RetrievalService (raw SQL vector search), ChatService
   assistant/     ask endpoint (streaming), conversations/messages
   main.ts        API bootstrap
   worker.ts      worker bootstrap (ingestion processors only)
-test/            e2e tests (access control is mandatory here)
+test/            e2e tests (auth, validation, RepoAccessGuard from Step 5) + live tests (from Step 4)
 docs/            IMPLEMENTATION_PLAN.md
 ```
 
@@ -111,13 +113,19 @@ docs/            IMPLEMENTATION_PLAN.md
 - Never return Prisma models directly. Every response goes through an explicit response DTO and mapper.
 
 ### Access control
-- Every project-scoped route goes through `JwtAuthGuard` **and** `ProjectRoleGuard`.
-- Non-members get **404** (not 403) so project existence is not leaked.
-- Only `OWNER` can: add/remove members, connect/disconnect repos, trigger re-sync, delete project.
-- `MEMBER` can: view project, view repos, ask the assistant, view own conversations.
-- **Vector search must filter by `projectId` inside the SQL query** (`WHERE "projectId" = $1`), never filter results afterwards.
-- A user's conversations are visible only to that user.
-- Every new project-scoped endpoint needs an e2e test covering owner, member, and non-member.
+GitHub decides who can see a repository (ADR 0014). The hub has no projects, members or roles of its own.
+- Every repository call to GitHub uses the **requesting user's own token** (decrypted from the DB), never another user's
+  token or a shared one. The sync job uses the token of the user who started it.
+- A repo the user can't see on GitHub → **404** "Repository not found or no access": the same answer for
+  "doesn't exist" and "no access", so existence is not leaked.
+- Step 4 (live data, nothing stored) needs no guard: GitHub's answer to each call is the access check.
+- From Step 5, **every repo-scoped route that reads stored data** (`Repository`, `DocumentChunk`, conversations) goes
+  through `JwtAuthGuard` **and** `RepoAccessGuard` (calls `GET /repos/{owner}/{name}` with the caller's token, cached in Redis
+  ~5 min per user+repo, attaches `request.repoAccess`). Starting a sync also needs `@RequireRepoPermission('write')`.
+- **Vector search must filter by `repositoryId` inside the SQL query** (`WHERE "repositoryId" = $1`), never filter results afterwards.
+- A user's conversations are visible only to that user (`Conversation` belongs to `repositoryId` + `userId`).
+- Every new repo-scoped endpoint needs e2e tests for 401 and validation (no GitHub mocks, so e2e can't fake GitHub's
+  answer), and a live test (`npm run test:live`, from Step 4) that a repo the test token can't see returns 404.
 
 ### Prisma + pgvector
 - Prisma has no native vector type: declare `embedding Unsupported("vector(768)")?`.
@@ -126,7 +134,7 @@ docs/            IMPLEMENTATION_PLAN.md
 - Create the HNSW index in a hand-edited migration:
   `CREATE INDEX IF NOT EXISTS document_chunk_embedding_idx ON "DocumentChunk" USING hnsw (embedding vector_cosine_ops);`
 - Use `<=>` (cosine distance) for search.
-- Whenever `prisma/schema.prisma` changes (adding or updating models, fields, enums or indexes), run a migration right away with a meaningful snake_case name that describes the change, e.g. `npx prisma migrate dev --name add_project_members_table`. Never leave a schema change without its migration (see the `prisma-change` skill).
+- Whenever `prisma/schema.prisma` changes (adding or updating models, fields, enums or indexes), run a migration right away with a meaningful snake_case name that describes the change, e.g. `npx prisma migrate dev --name add_repository_table`. Never leave a schema change without its migration (see the `prisma-change` skill).
 
 ### Embeddings (Gemini)
 - Use `embedMany` from `ai` for batches, `embed` for the query.

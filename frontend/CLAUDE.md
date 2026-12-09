@@ -2,8 +2,9 @@
 
 ## What this is
 
-The web app for the Engineering Intelligence Hub POC. Developers log in with GitHub, see the projects they're assigned to,
-explore repository insights, and chat with an AI assistant about a project.
+The web app for the Engineering Intelligence Hub POC. Developers log in with GitHub, see their own GitHub repositories
+(owned and collaborator), explore repository insights, and chat with an AI assistant about a repository. GitHub decides
+which repositories a user can see (ADR 0014).
 The backend lives in `../backend` (NestJS, API base `http://localhost:3000/api/v1`). Its API is the **only** data source:
 never call GitHub or Gemini from the browser.
 
@@ -77,17 +78,17 @@ src/features/<feature>/
 
 | State                                   | Where                    | Examples                                                                                           |
 | --------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------- |
-| Server data (anything from the backend) | **RTK Query cache only** | projects, members, repo insights, sync status, conversations, `/me`                                |
-| Client/UI state                         | **Redux slices**         | `auth` (session status only, never a token), `ui` (theme, sidebar open, selected repo per project) |
+| Server data (anything from the backend) | **RTK Query cache only** | repos, repo insights, sync status, conversations, `/me`                                            |
+| Client/UI state                         | **Redux slices**         | `auth` (session status only, never a token), `ui` (theme, sidebar open)                            |
 
 Rules:
 
 - **Never copy API responses into a slice.** Read them through the RTK Query hooks (the current user comes from `useGetMeQuery`).
 - One `createApi` for the whole app (`src/app/api.ts`). Features add endpoints with `api.injectEndpoints`.
   Never create a second `createApi`.
-- Tag types: `Me`, `Project`, `Member`, `Repository`, `RepoInsight`, `SyncStatus`, `Conversation`.
+- Tag types: `Me`, `Repo`, `RepoInsight`, `SyncStatus`, `Conversation`.
   Queries `providesTags`, mutations `invalidatesTags`. Never refetch manually when a tag can do it.
-- Components use the generated hooks (`useGetProjectsQuery`, `useCreateProjectMutation`) and
+- Components use the generated hooks (`useGetReposQuery`, `useStartSyncMutation`) and
   `useAppSelector` / `useAppDispatch`. They never import `http`, axios or the store directly.
 - Selectors live next to their slice (`selectAuthStatus`, `selectIsAuthenticated`). Use `createSelector` for derived data.
 - Slices are pure: no API calls inside reducers. Async client logic uses `createAsyncThunk` or listener middleware.
@@ -145,7 +146,7 @@ refresh interceptor described below.
 
 - The login button sends the browser to `${VITE_API_URL}/auth/github` (a full-page navigation, not axios).
 - The backend sets the httpOnly session cookies and redirects to `/auth/callback`, with **no token in the URL**.
-  That page waits for `useGetMeQuery()` to succeed, then navigates to `/projects` (or the `redirect` path).
+  That page waits for `useGetMeQuery()` to succeed, then navigates to `/repos` (or the `redirect` path).
   If `/me` fails, it goes to `/login?error=callback_failed`.
 - **Session check on app load:** the root layout calls `useGetMeQuery()`. If it gets a 401, it tries `POST /auth/refresh` once,
   then `/me` again. `auth.status`: `'checking' | 'authenticated' | 'unauthenticated'`, updated by the `auth` slice's
@@ -153,15 +154,16 @@ refresh interceptor described below.
   Protected routes show a full-page spinner while `checking`.
 - Logout: `useLogoutMutation()` (`POST /auth/logout`, which clears the cookies server-side), then `dispatch(sessionEnded())` +
   `dispatch(api.util.resetApiState())`, go to `/login`.
-- Protected routes are wrapped in a `RequireAuth` layout that reads `selectIsAuthenticated`. A 404 from a project endpoint
-  shows a "Project not found or you don't have access" page (the backend deliberately doesn't distinguish the two).
-- Hide owner-only actions (connect repo, sync, manage members) when `myRole !== 'OWNER'`. The backend still enforces this.
+- Protected routes are wrapped in a `RequireAuth` layout that reads `selectIsAuthenticated`. A 404 from a repository endpoint
+  shows a "Repository not found or you don't have access on GitHub" page (the backend deliberately doesn't distinguish the two).
+- Hide actions that need write access on GitHub (start a sync, from Step 5) when the repo's `permission` is below `write`.
+  The backend still enforces this.
 - Dev note: because the cookies are httpOnly, check them in DevTools → Application → Cookies, not with `document.cookie`.
 
 ## Code conventions
 
-- Feature folders: `src/features/{auth,projects,project-details,chat,settings}/`, each with:
-  - `api.ts`: `api.injectEndpoints` with typed endpoints (`builder.query<ProjectDto, string>`) and exported hooks
+- Feature folders: `src/features/{auth,repos,repo-details,chat,settings}/`, each with:
+  - `api.ts`: `api.injectEndpoints` with typed endpoints (`builder.query<Paginated<RepoSummaryDto>, ListReposParams>`) and exported hooks
   - `<feature>.slice.ts` + selectors, only when the feature has client-only state
   - `components/` and `routes/` (route components)
 - Shared UI in `src/components/`, utilities in `src/lib/`, store setup in `src/app/`.

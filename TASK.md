@@ -13,9 +13,9 @@ What is done and what is left, step by step. Details for each step are in
 | Step | Feature | Status |
 |---|---|---|
 | 1 | Skeleton | ✅ Done and committed (`f36331a`) |
-| 2 | GitHub login | 🟡 Built; automated checks pass. Waiting for your check and approval |
-| 3 | Projects & access control | ⬜ Not started |
-| 4 | Project Details (connect repo + insights) | ⬜ Not started |
+| 2 | GitHub login | ✅ Checked and approved (not committed yet) |
+| 3 | My repositories | 🟡 Built (projects/members replaced per ADR 0014); waiting for your check |
+| 4 | Repository details (live GitHub insights) | ⬜ Not started |
 | 5 | Sync & insights (Redis + worker) | ⬜ Not started |
 | 6 | AI Chat | ⬜ Not started |
 | 7 | Hardening & polish | ⬜ Not started |
@@ -49,11 +49,10 @@ What is done and what is left, step by step. Details for each step are in
 
 ---
 
-## Step 2 — GitHub login 🟡
+## Step 2 — GitHub login ✅
 
-**Setup:** PostgreSQL on 5433 ✅, `eng_hub` + `eng_hub_test` migrated ✅, session secrets generated in `backend/.env` ✅.
-**Still needed from you:** a GitHub OAuth App (callback `http://localhost:3000/api/v1/auth/github/callback`) →
-put its client ID and secret in `backend/.env` (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`).
+**Setup:** PostgreSQL on 5433 ✅, `eng_hub` + `eng_hub_test` migrated ✅, session secrets in `backend/.env` ✅,
+GitHub OAuth App configured ✅.
 
 **Backend (Iteration 1)**
 - [x] zod env validation (fail fast) + typed config service
@@ -68,7 +67,7 @@ put its client ID and secret in `backend/.env` (`GITHUB_CLIENT_ID`, `GITHUB_CLIE
 - [x] Global `CsrfGuard` (`X-Requested-With` + `Origin` check)
 - [x] `GET /me` and `GET /me/github-status`
 - [x] e2e test setup on `DATABASE_URL_TEST`; unit tests for crypto and the token service
-- [x] Backend checks pass: lint, build, 52 unit tests, 16 e2e tests (2026-12-08)
+- [x] Backend checks pass: lint, build, 55 unit tests, 17 e2e tests (2026-12-08)
 - [x] ADRs 0003, 0005, 0006, 0007, 0009 in `docs/adr/`
 
 **Frontend (F1)**
@@ -82,54 +81,67 @@ put its client ID and secret in `backend/.env` (`GITHUB_CLIENT_ID`, `GITHUB_CLIE
 - [x] Frontend checks pass: lint, typecheck, 41 tests, build (2026-12-08)
 
 **Your check at the STOP**
-- [ ] 👤 Log in with both GitHub accounts (A and B) and see each profile on `/settings`
-- [ ] 👤 Both httpOnly cookies are set (DevTools → Application → Cookies); reloading keeps you logged in
-- [ ] 👤 Delete the `access_token` cookie and reload: the session continues (refresh worked)
-- [ ] 👤 Delete both cookies and reload: you are sent to `/login`
-- [ ] 👤 Settings shows the GitHub connection (Connected, scopes, rate limit)
-- [ ] 👤 Log out: you go back to `/login`; no token in Redux DevTools, localStorage, URLs or `document.cookie`
-- [ ] 👤 Cancel on GitHub's authorize screen: the login page shows "You cancelled the GitHub authorization"
+- [x] 👤 Log in with both GitHub accounts (A and B) and see each profile on `/settings`
+- [x] 👤 Both httpOnly cookies are set (DevTools → Application → Cookies); reloading keeps you logged in
+- [x] 👤 Delete the `access_token` cookie and reload: the session continues (refresh worked)
+- [x] 👤 Delete both cookies and reload: you are sent to `/login`
+- [x] 👤 Settings shows the GitHub connection (Connected, scopes, rate limit)
+- [x] 👤 Log out: you go back to `/login`; no token in Redux DevTools, localStorage, URLs or `document.cookie`
+- [x] 👤 Cancel on GitHub's authorize screen: the login page shows "You cancelled the GitHub authorization"
+- [x] Checked and approved by you (2026-12-08)
 - [ ] Step 2 committed
 
 ---
 
-## Step 3 — Projects & access control ⬜
+## Step 3 — My repositories 🟡
+
+The first version of this step (hub projects with members and roles) was replaced: GitHub decides repository access (ADR 0014).
 
 **Backend (Iteration 2)**
-- [ ] `Project` + `ProjectMember` models and migration
-- [ ] Projects CRUD: `POST/GET /projects`, `GET/PATCH/DELETE /projects/:projectId`
-- [ ] Members: `GET/POST /projects/:projectId/members`, `PATCH/DELETE .../members/:userId`
-- [ ] `ProjectRoleGuard` + `@ProjectRole()`; non-members get 404
-- [ ] The last owner can't be removed or demoted
-- [ ] Pagination envelopes
-- [ ] e2e access-control matrix (owner / member / non-member) for every route
+- [x] GitHub client wrapper in `src/github/`: `GithubHttp` (fetch, timeout, one retry, rate-limit logging, `classifyGithubResponse`) + `GithubClientFactory.forUser(userId)`
+- [x] `GET /repos?q=&type=all|owner|collaborator&page=&pageSize=` (owned and collaborator repos, live from GitHub with the user's own token; search, filter, in-memory pagination)
+- [x] Error mapping: 429 GitHub rate limit (with `Retry-After`), 502 with `details.reason: "github_reauth_required"` (frontend shows "Log in with GitHub again"), 502 "GitHub is unavailable"
+- [x] Pagination envelopes (`PaginationQueryDto`, `Paginated<T>`)
+- [x] Unit tests: repo mapper, `q`/`type` filter, GitHub error mapping
+- [x] e2e: 401 without a session, 400 on invalid query params
+- [x] Swagger + Postman updated
+- [x] Backend checks pass: lint, build, 70 unit tests, 23 e2e tests (2026-12-09)
 
 **Frontend (F2)**
-- [ ] Projects Dashboard (`/projects`): project cards, role badge, member count, repo sync badges
-- [ ] Search box, "New project" dialog, empty / loading / error states
+- [x] Repositories page (`/repos`): repo cards (name, private badge, description, language, stars, forks, Owner / Collaborator badge, pushed date, "Open on GitHub")
+- [x] Debounced search, type filter (All / Owner / Collaborator), Prev/Next pagination
+- [x] Loading / empty / no-match / error (+ Retry) states
+- [x] Logged-in users land on `/repos`; "Repositories" link in the top bar
+- [x] Frontend checks pass: lint, typecheck, 55 tests, build (2026-12-09)
+- [x] Expired/revoked GitHub token: the Repositories page shows "Log in with GitHub again" instead of Retry
 
 **Your check at the STOP**
-- [ ] 👤 A creates projects and adds B; B sees only the projects B is in
+- [ ] 👤 A sees A's own and collaborator repos, including private ones
+- [ ] 👤 B sees only B's repos (owned, collaborator)
+- [ ] 👤 Repos you see only through a GitHub organization are not listed
+- [ ] 👤 Search and the Owner / Collaborator filter work
+- [ ] 👤 With the backend stopped, `/repos` shows an error with Retry
+- [ ] Step 3 committed
 
 ---
 
-## Step 4 — Project Details (connect repo + insights) ⬜
+## Step 4 — Repository details ⬜
 
 **Backend (Iteration 3)**
-- [ ] GitHub API client wrapper (`GithubClientFactory.forUser`), `@nestjs/throttler`
-- [ ] Connect / list / view / disconnect repositories (409 on a duplicate, clear 4xx on an inaccessible repo)
-- [ ] Insights: overview, commits, pulls (with reviewers), issues, contributors, collaborators, languages, activity
-- [ ] GitHub rate-limit handling (429 with retry info)
-- [ ] e2e access tests for the new routes
+- [ ] `GET /repos/:owner/:name` (overview), live from GitHub with the user's own token
+- [ ] Insights: commits, pulls (with requested + reviewed reviewers), issues (without PRs), contributors, collaborators (`{ available: false }` without push access), languages, activity
+- [ ] GitHub 404 → 404 "Repository not found or no access"; rate limit → 429 with retry info
+- [ ] `@nestjs/throttler`
+- [ ] Unit tests for the mappers; e2e for 401/400; live tests (`npm run test:live`, `GITHUB_TEST_TOKEN`) incl. an inaccessible repo → 404
 
 **Frontend (F3 part 1)**
-- [ ] Project Details page: header, repo switcher, tabs
-- [ ] Sections: GitHub stats, commits, PRs, contributors, collaborators, members, activity
-- [ ] Owner-only actions: connect / disconnect a repo, manage members
-- [ ] "Not found or no access" page for non-members
+- [ ] Repository page (`/repos/:owner/:name`): header, tabs; repo cards on `/repos` link here
+- [ ] Sections: GitHub stats, commits, PRs with reviewers, issues, contributors, collaborators, languages chart, activity
+- [ ] "Repository not found or you don't have access on GitHub" page
 
 **Your check at the STOP**
-- [ ] 👤 Connect a real repo and explore it; B can view it but not manage it
+- [ ] 👤 Open a real repo and explore it
+- [ ] 👤 Opening a repo you can't access on GitHub shows "not found"
 
 ---
 
@@ -139,19 +151,21 @@ put its client ID and secret in `backend/.env` (`GITHUB_CLIENT_ID`, `GITHUB_CLIE
 
 **Backend (Iteration 4)**
 - [ ] Redis + BullMQ worker (`npm run start:worker`); `/health` also checks the DB and Redis
-- [ ] pgvector + `DocumentChunk` model + HNSW index migration
-- [ ] `POST .../sync` and `GET .../sync-status`
-- [ ] Ingestion: docs, PRs, issues, commits, manifests, file tree, light code indexing
+- [ ] `Repository` model keyed by GitHub repo id; pgvector + `DocumentChunk` (by `repositoryId`) + HNSW index migration
+- [ ] `RepoAccessGuard` (GitHub check with the caller's token, cached in Redis ~5 min) + `@RequireRepoPermission('write')`
+- [ ] `POST /repos/:owner/:name/sync` (write access), `GET .../sync-status`, `.../summary`, `.../tech-stack`, `.../structure`
+- [ ] Ingestion with the token of the user who started the sync: docs, PRs, issues, commits, manifests, file tree, light code indexing
 - [ ] Chunker + content hashing (unchanged chunks skipped) + embeddings
 - [ ] Tech stack, file tree and AI summary saved to the repository
-- [ ] Unit tests for the chunker and hash/diff logic
+- [ ] Unit tests for the chunker and hash/diff logic; e2e + live tests for the guard
 
 **Frontend (F3 part 2)**
-- [ ] Sync now button, sync status badge with stage/progress, Retry on failure
-- [ ] Summary, tech stack chart, libraries tables, project structure tree
+- [ ] Sync now button (write access only), sync status badge with stage/progress, Retry on failure
+- [ ] Summary, tech stack, libraries tables, structure tree
 
 **Your check at the STOP**
 - [ ] 👤 Sync a real repo, refresh the page to see the status, then see the results once it's READY
+- [ ] 👤 A user without write access on the repo can't start a sync
 
 ---
 
@@ -160,17 +174,18 @@ put its client ID and secret in `backend/.env` (`GITHUB_CLIENT_ID`, `GITHUB_CLIE
 **Before you start:** a Gemini API key.
 
 **Backend (Iteration 5)**
-- [ ] Gemini via the AI SDK, vector search filtered by `projectId` in SQL
-- [ ] `POST .../assistant/ask` (streaming, with sources)
-- [ ] Conversations: list / get / delete (each user sees only their own)
-- [ ] Token usage logged per message; live test for project isolation
+- [ ] Gemini via the AI SDK, vector search filtered by `repositoryId` in SQL
+- [ ] `POST /repos/:owner/:name/assistant/ask` (streaming, with sources), behind `RepoAccessGuard`
+- [ ] Conversations per repository: list / get / delete (each user sees only their own)
+- [ ] Token usage logged per message; live test: chunks from repo X never appear in answers about repo Y
 
 **Frontend (F4)**
-- [ ] Chat page with a conversation sidebar, streamed Markdown answers, source chips, stop/retry
-- [ ] Starter questions; banner when no repo is synced yet
+- [ ] AI Chat tab on the repository page: conversation sidebar, streamed Markdown answers, source chips, stop/retry
+- [ ] Starter questions; banner when the repo isn't synced yet
 
 **Your check at the STOP**
-- [ ] 👤 Ask real questions and get answers with sources; B can't see A's chats
+- [ ] 👤 Ask real questions and get answers with sources
+- [ ] 👤 B can't see A's conversations; B can't chat about a repo B can't access on GitHub
 
 ---
 
@@ -178,7 +193,7 @@ put its client ID and secret in `backend/.env` (`GITHUB_CLIENT_ID`, `GITHUB_CLIE
 
 **Backend (Iteration 6)**
 - [ ] Throttling on `/assistant/ask` and `/sync`
-- [ ] Audit log
+- [ ] Audit log (logins, syncs, questions asked)
 - [ ] Eval set + `npm run eval`; `npm run reindex:all`
 - [ ] README: full local setup without Docker
 

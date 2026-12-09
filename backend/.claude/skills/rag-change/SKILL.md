@@ -9,8 +9,8 @@ description: Use when changing the ingestion pipeline, file selection, chunking,
 - Embedding model and dimensions come from config (`EMBEDDING_MODEL`, `EMBEDDING_DIMS=768`) and must equal the
   `vector(768)` column. Changing them requires a migration **and** a full re-index of every repository.
 - Documents are embedded with task type `RETRIEVAL_DOCUMENT`, queries with `RETRIEVAL_QUERY`. Vectors are L2-normalized.
-- Every chunk stores `projectId`, `repositoryId`, `sourceType`, `sourceRef`, `sourceUrl`, `contentHash`.
-- Retrieval filters by `projectId` inside SQL (see `access-control-check`).
+- Every chunk stores `repositoryId`, `sourceType`, `sourceRef`, `sourceUrl`, `contentHash`.
+- Retrieval filters by `repositoryId` inside SQL (see `access-control-check`).
 - Each chunk's text is prefixed with its context (`repo / path / heading` or `repo / path#L10-L120`).
 - AI calls go through `EmbeddingService` / `ChatService` only. No direct provider SDK calls elsewhere.
 
@@ -31,4 +31,4 @@ description: Use when changing the ingestion pipeline, file selection, chunking,
 2. Run `npm run eval` again and compare with the baseline in your final message (table: metric, before, after).
 3. Don't ship a regression in hit-rate without an explicit reason recorded in an ADR.
 4. Check token usage per question didn't jump unexpectedly (prompt size).
-5. Re-run the cross-project leakage live test (`npm run test:live`).
+5. Re-run the cross-repository leakage live test (`npm run test:live`).

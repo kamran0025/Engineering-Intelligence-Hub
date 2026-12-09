@@ -8,10 +8,11 @@ import { createValidationPipe } from './common/validation.js';
 import { AppConfigModule } from './config/config.module.js';
 import { HealthController } from './health/health.controller.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { ReposModule } from './repos/repos.module.js';
 import { UsersModule } from './users/users.module.js';
 
 @Module({
-  imports: [AppConfigModule, PrismaModule, AuthModule, UsersModule],
+  imports: [AppConfigModule, PrismaModule, AuthModule, UsersModule, ReposModule],
   controllers: [HealthController],
   providers: [
     // Global guards run in this order: CSRF first, then authentication (routes opt out with @Public()).

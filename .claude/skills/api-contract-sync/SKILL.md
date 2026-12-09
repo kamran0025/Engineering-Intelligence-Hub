@@ -12,17 +12,17 @@ source of truth. Either way, both apps must match in the same change, so they ne
 ## Steps
 1. **List what changed:** new/removed endpoints, renamed fields, new optional/required fields, status code changes.
 2. **Frontend types** (`frontend/src/types/api.ts`):
-   - Add/update interfaces named exactly like the backend DTOs (`ProjectResponseDto` → `ProjectDto`;
+   - Add/update interfaces named exactly like the backend DTOs (`RepoSummaryDto` → `RepoSummaryDto`;
      keep a consistent `...Dto` suffix).
    - Optional backend fields are `field?: T`. Nullable fields are `field: T | null`. Dates are `string` (ISO).
    - Reuse the shared `Paginated<T>` and `CursorPage<T>` types.
 3. **RTK Query endpoints** (`frontend/src/features/<feature>/api.ts`, via `api.injectEndpoints`):
    - Update the endpoint's `query` (url, method, `data`, `params`) and its generic types
-     (`builder.query<ProjectDto, string>`).
+     (`builder.query<Paginated<RepoSummaryDto>, ListReposParams>`).
    - Paths are relative to `VITE_API_URL` (which already includes `/api/v1`). Requests go through `axiosBaseQuery`.
    - Never import axios or `http` here: endpoints only describe requests.
 4. **Cache tags:** check `providesTags` / `invalidatesTags` still match. A new mutation must invalidate everything it changes
-   (e.g., adding a member invalidates `{ type: 'Member', id: 'LIST' }` and `{ type: 'Project', id: projectId }`).
+   (e.g., deleting a conversation invalidates `{ type: 'Conversation', id: 'LIST' }`; a finished sync invalidates `RepoInsight` and `SyncStatus` for that repo).
    New resource types get a new entry in `tagTypes` in `src/app/api.ts`.
 5. **Fix usages:** run `npm run typecheck` in `frontend/` and fix every error. Don't silence them with `as any`.
 6. **Postman** (`backend/docs/postman/`): add/update requests, using `{{baseUrl}}` = `http://localhost:3000/api/v1`

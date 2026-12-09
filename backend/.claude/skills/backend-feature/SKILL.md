@@ -32,7 +32,7 @@ test/<feature>.e2e-spec.ts
 Background work: `src/ingestion/processors/<job>.processor.ts`, with job names and payload types in `src/ingestion/jobs.ts`.
 
 ## 3. Layering rules
-- **Controllers** never touch Prisma, Octokit or the AI SDK. They call one service method and return its DTO.
+- **Controllers** never touch Prisma, the GitHub client or the AI SDK. They call one service method and return its DTO.
 - **Services** own the logic. They use `PrismaService`, `GithubClientFactory`, `EmbeddingService`, `ChatService`.
   No `Request`/`Response` objects in services.
 - Cross-module access goes through the other module's exported **service**, never its Prisma tables directly.
@@ -46,13 +46,13 @@ Background work: `src/ingestion/processors/<job>.processor.ts`, with job names a
 2. Service methods + unit tests for their pure logic only (no mocked Prisma, GitHub or Gemini; see "Testing policy" in the root `CLAUDE.md`).
 3. Controller with guards, pipes and Swagger decorators.
 4. Register the module in `AppModule` (or the worker module for processors).
-5. e2e tests on the test database, including the access matrix (`access-control-check`). Live tests (`test:live`) for real GitHub/Gemini paths.
+5. e2e tests on the test database, including the access checks (`access-control-check`). Live tests (`test:live`) for real GitHub/Gemini paths.
 6. `api-contract-sync` for the frontend and Postman.
 
 ## 5. Naming
-- Files kebab-case (`project-members.service.ts`), classes PascalCase, methods camelCase verbs (`listMembers`, `addMember`).
+- Files kebab-case (`repo-insights.service.ts`), classes PascalCase, methods camelCase verbs (`listRepos`, `listCommits`).
 - Services return response DTOs or domain objects, never `any`.
-- Logger: `private readonly logger = new Logger(ProjectsService.name)`. Never log tokens, secrets or full prompts.
+- Logger: `private readonly logger = new Logger(ReposService.name)`. Never log tokens, secrets or full prompts.
 
 ## 6. Done means
 - `npm run lint`, `npm run test`, `npm run test:e2e` pass.

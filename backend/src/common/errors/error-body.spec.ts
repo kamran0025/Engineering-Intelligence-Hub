@@ -9,10 +9,10 @@ function prismaError(code: string) {
 
 describe('toErrorFields', () => {
   it('maps Nest HTTP exceptions', () => {
-    expect(toErrorFields(new NotFoundException('Project not found'))).toEqual({
+    expect(toErrorFields(new NotFoundException('Repository not found or no access'))).toEqual({
       statusCode: 404,
       error: 'Not Found',
-      message: 'Project not found',
+      message: 'Repository not found or no access',
       details: null,
     });
     expect(toErrorFields(new ForbiddenException('CSRF check failed'))).toMatchObject({
